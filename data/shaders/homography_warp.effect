@@ -1,6 +1,7 @@
 uniform float4x4 ViewProj;
 uniform texture2d image;
-uniform float4x4 inv_homography;
+uniform row_major float4x4 inv_homography;
+uniform float4 uv_bounds;
 uniform float opacity;
 
 sampler_state textureSampler {
@@ -40,11 +41,17 @@ float4 PSWarp(VertDataOut v_in) : TARGET
 		return float4(0.0, 0.0, 0.0, 0.0);
 	}
 
-	float2 uv = float2(u_prime / w_prime, v_prime / w_prime);
+	float frame_u = u_prime / w_prime;
+	float frame_v = v_prime / w_prime;
 
-	if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+	if (frame_u < 0.0 || frame_u > 1.0 || frame_v < 0.0 || frame_v > 1.0) {
 		return float4(0.0, 0.0, 0.0, 0.0);
 	}
+
+	float2 uv = float2(
+		uv_bounds.x + (uv_bounds.z - uv_bounds.x) * frame_u,
+		uv_bounds.y + (uv_bounds.w - uv_bounds.y) * frame_v
+	);
 
 	float4 color = image.Sample(textureSampler, uv);
 	color.rgb *= color.a;

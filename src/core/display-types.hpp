@@ -99,6 +99,24 @@ struct OutputTransform {
         corners[3] = Point2D(offsetX, offsetY + h);
 
         RebuildGridPoints();
+        UpdateDerivedTransform();
+    }
+
+    void UpdateDerivedTransform() {
+        float minX = corners[0].x;
+        float maxX = minX;
+        float minY = corners[0].y;
+        float maxY = minY;
+        for (int i = 1; i < 4; ++i) {
+            minX = std::min(minX, corners[i].x);
+            maxX = std::max(maxX, corners[i].x);
+            minY = std::min(minY, corners[i].y);
+            maxY = std::max(maxY, corners[i].y);
+        }
+        pos_x = minX;
+        pos_y = minY;
+        width = maxX - minX;
+        height = maxY - minY;
     }
 
     void RebuildGridPoints() {

@@ -17,7 +17,24 @@ VideoFeedCapture::~VideoFeedCapture() {
     ReleaseResources();
 }
 
+void VideoFeedCapture::SetActiveShowingSource(obs_source_t* source) {
+    if (active_showing_source_ == source) return;
+
+    if (active_showing_source_) {
+        obs_source_dec_showing(active_showing_source_);
+        obs_source_release(active_showing_source_);
+        active_showing_source_ = nullptr;
+    }
+
+    if (source) {
+        active_showing_source_ = obs_source_get_ref(source);
+        obs_source_inc_showing(active_showing_source_);
+    }
+}
+
 void VideoFeedCapture::ReleaseResources() {
+    SetActiveShowingSource(nullptr);
+
     obs_enter_graphics();
     if (stagesurf_) {
         gs_stagesurface_destroy(stagesurf_);
@@ -33,10 +50,11 @@ void VideoFeedCapture::ReleaseResources() {
 }
 
 QPixmap VideoFeedCapture::CaptureProgramOut(int targetW, int targetH) {
-    obs_source_t* progSource = obs_frontend_get_current_scene();
+    // Primary: Channel 0 is always the true Program Out (both in Studio and standard mode)
+    obs_source_t* progSource = obs_get_output_source(0);
     if (!progSource) {
-        // Fallback to output channel 0
-        progSource = obs_get_output_source(0);
+        // Fallback to current scene
+        progSource = obs_frontend_get_current_scene();
     }
     if (!progSource) {
         return QPixmap();
@@ -60,6 +78,9 @@ QPixmap VideoFeedCapture::CaptureSourceByName(const std::string& name, int targe
 
 QPixmap VideoFeedCapture::CaptureSourceInternal(obs_source_t* source, int targetW, int targetH) {
     if (!source || targetW <= 0 || targetH <= 0) return QPixmap();
+
+    // Keep source showing continuously so media decoders stay active and ticking
+    SetActiveShowingSource(source);
 
     uint32_t srcW = obs_source_get_width(source);
     uint32_t srcH = obs_source_get_height(source);
@@ -96,8 +117,6 @@ QPixmap VideoFeedCapture::CaptureSourceInternal(obs_source_t* source, int target
             gs_blend_state_push();
             gs_blend_function(GS_BLEND_ONE, GS_BLEND_ZERO);
 
-            obs_source_inc_showing(source);
-
             float scaleX = static_cast<float>(targetW) / static_cast<float>(srcW);
             float scaleY = static_cast<float>(targetH) / static_cast<float>(srcH);
 
@@ -105,8 +124,6 @@ QPixmap VideoFeedCapture::CaptureSourceInternal(obs_source_t* source, int target
             gs_matrix_scale3f(scaleX, scaleY, 1.0f);
             obs_source_video_render(source);
             gs_matrix_pop();
-
-            obs_source_dec_showing(source);
 
             gs_blend_state_pop();
             gs_texrender_end(texrender_);

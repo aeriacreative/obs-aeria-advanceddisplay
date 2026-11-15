@@ -1,5 +1,6 @@
 #include "display-serializer.hpp"
 #include <util/dstr.h>
+#include <util/platform.h>
 #include <sstream>
 
 namespace AeriaDisplay {
@@ -259,6 +260,15 @@ bool DisplaySerializer::LoadFromJsonString(DisplayConfig& config, const std::str
 }
 
 bool DisplaySerializer::ExportToFile(const DisplayConfig& config, const std::string& filePath) {
+    if (filePath.empty()) return false;
+
+    // Ensure parent directory exists before safe file write
+    size_t lastSlash = filePath.find_last_of("/\\");
+    if (lastSlash != std::string::npos) {
+        std::string parentDir = filePath.substr(0, lastSlash);
+        os_mkdirs(parentDir.c_str());
+    }
+
     obs_data_t* data = SaveToObsData(config);
     bool ok = obs_data_save_json_safe(data, filePath.c_str(), "tmp", "bak");
     obs_data_release(data);

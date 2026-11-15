@@ -17,24 +17,24 @@ namespace {
     static AeriaDisplay::AdvancedDisplayWindow* s_editor_window = nullptr;
 
     void SavePluginConfig() {
-        char* configDir = obs_module_config_path("");
-        if (configDir) {
-            std::string configFile = std::string(configDir) + "/config.json";
+        char* path = obs_module_config_path("config.json");
+        if (path) {
+            std::string configFile = path;
+            bfree(path);
             AeriaDisplay::DisplaySerializer::ExportToFile(
                 AeriaDisplay::DisplayModel::Instance().GetConfig(), configFile);
-            bfree(configDir);
         }
     }
 
     void LoadPluginConfig() {
-        char* configDir = obs_module_config_path("");
-        if (configDir) {
-            std::string configFile = std::string(configDir) + "/config.json";
+        char* path = obs_module_config_path("config.json");
+        if (path) {
+            std::string configFile = path;
+            bfree(path);
             AeriaDisplay::DisplayConfig config;
             if (AeriaDisplay::DisplaySerializer::ImportFromFile(config, configFile)) {
                 AeriaDisplay::DisplayModel::Instance().LoadFromConfig(config);
             }
-            bfree(configDir);
         }
     }
 

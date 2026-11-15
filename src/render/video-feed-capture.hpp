@@ -24,7 +24,9 @@ private:
     ~VideoFeedCapture();
 
     QPixmap CaptureSourceInternal(obs_source_t* source, int targetW, int targetH);
+    void SetActiveShowingSource(obs_source_t* source);
 
+    obs_source_t* active_showing_source_ = nullptr;
     gs_texrender_t* texrender_ = nullptr;
     gs_stagesurf_t* stagesurf_ = nullptr;
     int current_w_ = 0;

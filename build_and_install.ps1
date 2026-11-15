@@ -11,7 +11,7 @@ if (-not (Test-Path $ObsPortableDir)) {
     if ($DetectedObs) { $ObsPortableDir = $DetectedObs.FullName }
 }
 $DistDir = Join-Path $PluginDir "dist"
-$Version = "0.0.2"
+$Version = "0.0.3"
 
 # Locate CMake
 $CMakeExe = "cmake"
@@ -69,11 +69,18 @@ if ($IsObs33OrNewer) {
     if (Test-Path $BuiltPdb) { Copy-Item $BuiltPdb -Destination $TargetPluginDir -Force }
     if (Test-Path "$DataLocaleDir\*") { Copy-Item "$DataLocaleDir\*" -Destination $TargetLocaleDir -Recurse -Force }
     if (Test-Path "$DataShadersDir\*") { Copy-Item "$DataShadersDir\*" -Destination $TargetShadersDir -Recurse -Force }
+
+    # Also mirror data to data\obs-plugins\aeria-advanceddisplay for libobs search compatibility
+    $TargetDataDir = Join-Path $ObsPortableDir "data\obs-plugins\aeria-advanceddisplay"
+    if (-not (Test-Path "$TargetDataDir\locale")) { New-Item -ItemType Directory -Path "$TargetDataDir\locale" -Force | Out-Null }
+    if (-not (Test-Path "$TargetDataDir\shaders")) { New-Item -ItemType Directory -Path "$TargetDataDir\shaders" -Force | Out-Null }
+    if (Test-Path "$DataLocaleDir\*") { Copy-Item "$DataLocaleDir\*" -Destination "$TargetDataDir\locale" -Recurse -Force }
+    if (Test-Path "$DataShadersDir\*") { Copy-Item "$DataShadersDir\*" -Destination "$TargetDataDir\shaders" -Recurse -Force }
+
     Write-Host "  -> Installed Modern Plugin: $TargetPluginDir" -ForegroundColor Green
 
-    # Clean legacy paths so OBS does not show Legacy warning
+    # Clean legacy DLL path so OBS does not show duplicate module warning
     Remove-Item -Path "$ObsPortableDir\obs-plugins\64bit\aeria-advanceddisplay.*" -Force -ErrorAction SilentlyContinue
-    Remove-Item -Path "$ObsPortableDir\data\obs-plugins\aeria-advanceddisplay" -Recurse -Force -ErrorAction SilentlyContinue
 } else {
     $TargetDllDir  = Join-Path $ObsPortableDir "obs-plugins\64bit"
     $TargetDataDir = Join-Path $ObsPortableDir "data\obs-plugins\aeria-advanceddisplay"

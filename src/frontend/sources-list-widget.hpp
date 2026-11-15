@@ -3,7 +3,7 @@
 #include <QWidget>
 #include <QListWidget>
 #include <QLabel>
-#include <QFrame>
+#include <QSplitter>
 #include "style-constants.hpp"
 
 namespace AeriaDisplay {
@@ -30,8 +30,8 @@ private:
     void PopulateAddMenu(QMenu* menu);
 
     QLabel* titleLabel_ = nullptr;
+    QSplitter* splitter_ = nullptr;
     QListWidget* framesList_ = nullptr;
-    QFrame* dividerLine_ = nullptr;
     QListWidget* inputsList_ = nullptr;
 
     MiniIconButton* btnAdd_ = nullptr;

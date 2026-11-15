@@ -396,9 +396,13 @@ void InteractiveViewport::DrawOutputCanvas(QPainter& p, VirtualCanvas* canvas, c
                     p.drawRect(QRectF(x - hs * 0.5f, y - hs * 0.5f, hs, hs));
                 };
                 drawH(bbox.left(), bbox.top());
+                drawH(bbox.center().x(), bbox.top());
                 drawH(bbox.right(), bbox.top());
+                drawH(bbox.right(), bbox.center().y());
                 drawH(bbox.right(), bbox.bottom());
+                drawH(bbox.center().x(), bbox.bottom());
                 drawH(bbox.left(), bbox.bottom());
+                drawH(bbox.left(), bbox.center().y());
             }
         }
     }
@@ -595,8 +599,44 @@ void InteractiveViewport::mouseMoveEvent(QMouseEvent* event) {
     auto* selSrc = DisplayModel::Instance().GetSelectedSource();
     if (!canvas || !selSrc) return;
 
-    QPointF delta = currentCanvas - drag_start_canvas_;
     CanvasViewTab activeTab = DisplayModel::Instance().GetActiveTab();
+
+    if (drag_mode_ == DragMode::None) {
+        if (is_space_down_ || is_hand_tool_mode_) {
+            setCursor(Qt::OpenHandCursor);
+        } else {
+            bool handleHovered = false;
+            if (activeTab == CanvasViewTab::Input && selSrc) {
+                QRectF srcRect(selSrc->input.x, selSrc->input.y, selSrc->input.width, selSrc->input.height);
+                HandleType ht = HitTestHandles(srcRect, currentCanvas, 12.0f);
+                if (ht == HandleType::TL || ht == HandleType::BR) { setCursor(Qt::SizeFDiagCursor); handleHovered = true; }
+                else if (ht == HandleType::TR || ht == HandleType::BL) { setCursor(Qt::SizeBDiagCursor); handleHovered = true; }
+                else if (ht == HandleType::L || ht == HandleType::R) { setCursor(Qt::SizeHorCursor); handleHovered = true; }
+                else if (ht == HandleType::T || ht == HandleType::B) { setCursor(Qt::SizeVerCursor); handleHovered = true; }
+            } else if (activeTab == CanvasViewTab::Output && selSrc && IsFrameType(selSrc->type)) {
+                OutputEditMode mode = DisplayModel::Instance().GetEditMode();
+                if (mode == OutputEditMode::Transform) {
+                    QPolygonF poly;
+                    for (int i = 0; i < 4; ++i) poly << QPointF(selSrc->output.corners[i].x, selSrc->output.corners[i].y);
+                    QRectF bbox = poly.boundingRect();
+                    HandleType ht = HitTestHandles(bbox, currentCanvas, 12.0f);
+                    if (ht == HandleType::TL || ht == HandleType::BR) { setCursor(Qt::SizeFDiagCursor); handleHovered = true; }
+                    else if (ht == HandleType::TR || ht == HandleType::BL) { setCursor(Qt::SizeBDiagCursor); handleHovered = true; }
+                    else if (ht == HandleType::L || ht == HandleType::R) { setCursor(Qt::SizeHorCursor); handleHovered = true; }
+                    else if (ht == HandleType::T || ht == HandleType::B) { setCursor(Qt::SizeVerCursor); handleHovered = true; }
+                } else {
+                    int pinIdx = HitTestCorners(selSrc->output.corners, currentCanvas, 14.0f);
+                    if (pinIdx >= 0) { setCursor(Qt::CrossCursor); handleHovered = true; }
+                }
+            }
+            if (!handleHovered) {
+                setCursor(Qt::ArrowCursor);
+            }
+        }
+        return;
+    }
+
+    QPointF delta = currentCanvas - drag_start_canvas_;
 
     if (drag_mode_ == DragMode::MoveSource) {
         if (activeTab == CanvasViewTab::Input) {
@@ -661,6 +701,16 @@ void InteractiveViewport::mouseMoveEvent(QMouseEvent* event) {
                 newW = std::max(10.0f, orig_input_.width - static_cast<float>(delta.x()));
                 newH = std::max(10.0f, orig_input_.height - static_cast<float>(delta.y()));
                 break;
+            case HandleType::TR:
+                newY = orig_input_.y + delta.y();
+                newW = std::max(10.0f, orig_input_.width + static_cast<float>(delta.x()));
+                newH = std::max(10.0f, orig_input_.height - static_cast<float>(delta.y()));
+                break;
+            case HandleType::BL:
+                newX = orig_input_.x + delta.x();
+                newW = std::max(10.0f, orig_input_.width - static_cast<float>(delta.x()));
+                newH = std::max(10.0f, orig_input_.height + static_cast<float>(delta.y()));
+                break;
             default: break;
             }
 
@@ -670,11 +720,88 @@ void InteractiveViewport::mouseMoveEvent(QMouseEvent* event) {
             selSrc->input.height = newH;
             DisplayModel::Instance().UpdateSourceInput(canvas->id, selSrc->id, selSrc->input);
             update();
+        } else {
+            // Output Transform Mode: Scale the 4 corners of the quad
+            float minX = orig_output_.corners[0].x;
+            float maxX = minX;
+            float minY = orig_output_.corners[0].y;
+            float maxY = minY;
+            for (int i = 1; i < 4; ++i) {
+                minX = std::min(minX, orig_output_.corners[i].x);
+                maxX = std::max(maxX, orig_output_.corners[i].x);
+                minY = std::min(minY, orig_output_.corners[i].y);
+                maxY = std::max(maxY, orig_output_.corners[i].y);
+            }
+            float origW = std::max(1.0f, maxX - minX);
+            float origH = std::max(1.0f, maxY - minY);
+
+            float anchorX = minX;
+            float anchorY = minY;
+            float newW = origW;
+            float newH = origH;
+
+            switch (active_handle_) {
+            case HandleType::BR:
+                anchorX = minX; anchorY = minY;
+                newW = std::max(10.0f, origW + static_cast<float>(delta.x()));
+                newH = std::max(10.0f, origH + static_cast<float>(delta.y()));
+                break;
+            case HandleType::BL:
+                anchorX = maxX; anchorY = minY;
+                newW = std::max(10.0f, origW - static_cast<float>(delta.x()));
+                newH = std::max(10.0f, origH + static_cast<float>(delta.y()));
+                break;
+            case HandleType::TR:
+                anchorX = minX; anchorY = maxY;
+                newW = std::max(10.0f, origW + static_cast<float>(delta.x()));
+                newH = std::max(10.0f, origH - static_cast<float>(delta.y()));
+                break;
+            case HandleType::TL:
+                anchorX = maxX; anchorY = maxY;
+                newW = std::max(10.0f, origW - static_cast<float>(delta.x()));
+                newH = std::max(10.0f, origH - static_cast<float>(delta.y()));
+                break;
+            case HandleType::R:
+                anchorX = minX; anchorY = minY;
+                newW = std::max(10.0f, origW + static_cast<float>(delta.x()));
+                newH = origH;
+                break;
+            case HandleType::L:
+                anchorX = maxX; anchorY = minY;
+                newW = std::max(10.0f, origW - static_cast<float>(delta.x()));
+                newH = origH;
+                break;
+            case HandleType::B:
+                anchorX = minX; anchorY = minY;
+                newW = origW;
+                newH = std::max(10.0f, origH + static_cast<float>(delta.y()));
+                break;
+            case HandleType::T:
+                anchorX = minX; anchorY = maxY;
+                newW = origW;
+                newH = std::max(10.0f, origH - static_cast<float>(delta.y()));
+                break;
+            default:
+                break;
+            }
+
+            float scaleX = newW / origW;
+            float scaleY = newH / origH;
+
+            for (int i = 0; i < 4; ++i) {
+                selSrc->output.corners[i].x = anchorX + (orig_output_.corners[i].x - anchorX) * scaleX;
+                selSrc->output.corners[i].y = anchorY + (orig_output_.corners[i].y - anchorY) * scaleY;
+            }
+            selSrc->output.UpdateDerivedTransform();
+            selSrc->output.RebuildGridPoints();
+            DisplayModel::Instance().UpdateSourceOutput(canvas->id, selSrc->id, selSrc->output);
+            update();
         }
     } else if (drag_mode_ == DragMode::MoveCornerPin) {
         if (active_pin_index_ >= 0 && active_pin_index_ < 4) {
             selSrc->output.corners[active_pin_index_].x = orig_output_.corners[active_pin_index_].x + delta.x();
             selSrc->output.corners[active_pin_index_].y = orig_output_.corners[active_pin_index_].y + delta.y();
+            selSrc->output.UpdateDerivedTransform();
             selSrc->output.RebuildGridPoints();
             DisplayModel::Instance().UpdateSourceOutput(canvas->id, selSrc->id, selSrc->output);
             update();

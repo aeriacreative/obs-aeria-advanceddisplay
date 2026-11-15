@@ -369,11 +369,11 @@ void AdvancedDisplayWindow::OnImportConfig() {
 
 void AdvancedDisplayWindow::OnSaveAndClose() {
     // Save to plugin configuration file in OBS user data
-    char* configDir = obs_module_config_path("");
-    if (configDir) {
-        std::string configFile = std::string(configDir) + "/config.json";
+    char* path = obs_module_config_path("config.json");
+    if (path) {
+        std::string configFile = path;
+        bfree(path);
         DisplaySerializer::ExportToFile(DisplayModel::Instance().GetConfig(), configFile);
-        bfree(configDir);
     }
 
     accept();

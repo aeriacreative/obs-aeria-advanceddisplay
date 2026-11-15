@@ -317,14 +317,46 @@ void SourcesSettingsPanel::OnOutputTransformChanged() {
     if (!src || !canvas) return;
 
     OutputTransform out = src->output;
-    out.pos_x = static_cast<float>(spinOutX_->value());
-    out.pos_y = static_cast<float>(spinOutY_->value());
-    out.width = static_cast<float>(spinOutWidth_->value());
-    out.height = static_cast<float>(spinOutHeight_->value());
-    out.scale_x = static_cast<float>(spinOutScaleX_->value());
-    out.scale_y = static_cast<float>(spinOutScaleY_->value());
-    out.rotation = static_cast<float>(spinOutRotation_->value());
 
+    float newX = static_cast<float>(spinOutX_->value());
+    float newY = static_cast<float>(spinOutY_->value());
+    float newW = static_cast<float>(spinOutWidth_->value());
+    float newH = static_cast<float>(spinOutHeight_->value());
+    float newScaleX = static_cast<float>(spinOutScaleX_->value());
+    float newScaleY = static_cast<float>(spinOutScaleY_->value());
+    float newRot = static_cast<float>(spinOutRotation_->value());
+
+    // Current bounding box
+    float minX = out.corners[0].x;
+    float maxX = minX;
+    float minY = out.corners[0].y;
+    float maxY = minY;
+    for (int i = 1; i < 4; ++i) {
+        minX = std::min(minX, out.corners[i].x);
+        maxX = std::max(maxX, out.corners[i].x);
+        minY = std::min(minY, out.corners[i].y);
+        maxY = std::max(maxY, out.corners[i].y);
+    }
+    float curW = std::max(1.0f, maxX - minX);
+    float curH = std::max(1.0f, maxY - minY);
+
+    float scaleFactorX = (std::fabs(newW - curW) > 0.01f && curW > 0.0f) ? (newW / curW) : (newScaleX / std::max(0.01f, out.scale_x));
+    float scaleFactorY = (std::fabs(newH - curH) > 0.01f && curH > 0.0f) ? (newH / curH) : (newScaleY / std::max(0.01f, out.scale_y));
+
+    for (int i = 0; i < 4; ++i) {
+        out.corners[i].x = newX + (out.corners[i].x - minX) * scaleFactorX;
+        out.corners[i].y = newY + (out.corners[i].y - minY) * scaleFactorY;
+    }
+
+    out.pos_x = newX;
+    out.pos_y = newY;
+    out.width = newW;
+    out.height = newH;
+    out.scale_x = newScaleX;
+    out.scale_y = newScaleY;
+    out.rotation = newRot;
+
+    out.RebuildGridPoints();
     DisplayModel::Instance().UpdateSourceOutput(canvas->id, src->id, out);
 }
 

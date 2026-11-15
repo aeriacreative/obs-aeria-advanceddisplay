@@ -71,14 +71,6 @@ void SourcesListWidget::SetupUI() {
         }
     });
     connect(framesList_, &QListWidget::itemDoubleClicked, this, &SourcesListWidget::OnItemDoubleClicked);
-    mainLayout->addWidget(framesList_, 3);
-
-    // Thin Divider Line
-    dividerLine_ = new QFrame(this);
-    dividerLine_->setFrameShape(QFrame::HLine);
-    dividerLine_->setFrameShadow(QFrame::Plain);
-    dividerLine_->setStyleSheet("background-color: #363E52; max-height: 1px; margin: 2px 0;");
-    mainLayout->addWidget(dividerLine_);
 
     // Lower Zone: INPUT SOURCES
     inputsList_ = new QListWidget(this);
@@ -100,7 +92,27 @@ void SourcesListWidget::SetupUI() {
         }
     });
     connect(inputsList_, &QListWidget::itemDoubleClicked, this, &SourcesListWidget::OnItemDoubleClicked);
-    mainLayout->addWidget(inputsList_, 2);
+
+    // Draggable Splitter for Upper Zone (Frames) and Lower Zone (Input Sources)
+    splitter_ = new QSplitter(Qt::Vertical, this);
+    splitter_->setChildrenCollapsible(false);
+    splitter_->setHandleWidth(5);
+    splitter_->setStyleSheet(
+        "QSplitter::handle:vertical {"
+        "    background-color: #363E52;"
+        "    height: 3px;"
+        "    margin: 2px 0;"
+        "    border-radius: 1px;"
+        "}"
+        "QSplitter::handle:vertical:hover {"
+        "    background-color: #00D2FF;"
+        "}"
+    );
+    splitter_->addWidget(framesList_);
+    splitter_->addWidget(inputsList_);
+    splitter_->setSizes({160, 120});
+
+    mainLayout->addWidget(splitter_, 1);
 
     // Bottom Action Bar (+, trash, up, down)
     auto* bottomBar = new QWidget(this);

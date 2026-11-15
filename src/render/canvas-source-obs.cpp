@@ -15,6 +15,125 @@ namespace {
     static gs_texrender_t* s_inputTexRender = nullptr;
     static std::unordered_map<std::string, obs_source_t*> s_canvasSourceMap;
 
+    static const char* kHomographyShaderSource = R"(
+uniform float4x4 ViewProj;
+uniform texture2d image;
+uniform row_major float4x4 inv_homography;
+uniform float4 uv_bounds;
+uniform float opacity;
+
+sampler_state textureSampler {
+	Filter    = Linear;
+	AddressU  = Clamp;
+	AddressV  = Clamp;
+};
+
+struct VertDataIn {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+struct VertDataOut {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+	float2 screen_pos : TEXCOORD1;
+};
+
+VertDataOut VSDefault(VertDataIn v_in)
+{
+	VertDataOut vert_out;
+	vert_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	vert_out.uv  = v_in.uv;
+	vert_out.screen_pos = v_in.pos.xy;
+	return vert_out;
+}
+
+float4 PSWarp(VertDataOut v_in) : TARGET
+{
+	float3 h_in = float3(v_in.screen_pos.x, v_in.screen_pos.y, 1.0);
+	float u_prime = inv_homography[0].x * h_in.x + inv_homography[0].y * h_in.y + inv_homography[0].z * h_in.z;
+	float v_prime = inv_homography[1].x * h_in.x + inv_homography[1].y * h_in.y + inv_homography[1].z * h_in.z;
+	float w_prime = inv_homography[2].x * h_in.x + inv_homography[2].y * h_in.y + inv_homography[2].z * h_in.z;
+
+	if (abs(w_prime) < 1e-6) {
+		return float4(0.0, 0.0, 0.0, 0.0);
+	}
+
+	float frame_u = u_prime / w_prime;
+	float frame_v = v_prime / w_prime;
+
+	if (frame_u < 0.0 || frame_u > 1.0 || frame_v < 0.0 || frame_v > 1.0) {
+		return float4(0.0, 0.0, 0.0, 0.0);
+	}
+
+	float2 uv = float2(
+		uv_bounds.x + (uv_bounds.z - uv_bounds.x) * frame_u,
+		uv_bounds.y + (uv_bounds.w - uv_bounds.y) * frame_v
+	);
+
+	float4 color = image.Sample(textureSampler, uv);
+	color.rgb *= color.a;
+	color *= opacity;
+	return color;
+}
+
+technique Draw
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSWarp(v_in);
+	}
+}
+)";
+
+    static const char* kMeshShaderSource = R"(
+uniform float4x4 ViewProj;
+uniform texture2d image;
+uniform float opacity;
+
+sampler_state textureSampler {
+	Filter    = Linear;
+	AddressU  = Clamp;
+	AddressV  = Clamp;
+};
+
+struct VertDataIn {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+struct VertDataOut {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+VertDataOut VSDefault(VertDataIn v_in)
+{
+	VertDataOut vert_out;
+	vert_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	vert_out.uv  = v_in.uv;
+	return vert_out;
+}
+
+float4 PSMesh(VertDataOut v_in) : TARGET
+{
+	float4 color = image.Sample(textureSampler, v_in.uv);
+	color.rgb *= color.a;
+	color *= opacity;
+	return color;
+}
+
+technique Draw
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSMesh(v_in);
+	}
+}
+)";
+
     struct CanvasSourceContext {
         obs_source_t* source = nullptr;
         std::string canvas_id;
@@ -27,12 +146,18 @@ namespace {
                 s_homographyEffect = gs_effect_create_from_file(shaderPath, nullptr);
                 bfree(shaderPath);
             }
+            if (!s_homographyEffect) {
+                s_homographyEffect = gs_effect_create(kHomographyShaderSource, "embedded_homography", nullptr);
+            }
         }
         if (!s_meshEffect) {
             char* shaderPath = obs_module_file("shaders/mesh_warp.effect");
             if (shaderPath) {
                 s_meshEffect = gs_effect_create_from_file(shaderPath, nullptr);
                 bfree(shaderPath);
+            }
+            if (!s_meshEffect) {
+                s_meshEffect = gs_effect_create(kMeshShaderSource, "embedded_mesh", nullptr);
             }
         }
     }
@@ -79,7 +204,10 @@ namespace {
 
         switch (src.type) {
         case SourceType::ProgramOut:
-            targetSource = obs_frontend_get_current_scene();
+            targetSource = obs_get_output_source(0);
+            if (!targetSource) {
+                targetSource = obs_frontend_get_current_scene();
+            }
             break;
         case SourceType::Scene:
         case SourceType::Canvas:
@@ -105,6 +233,8 @@ namespace {
         }
 
         if (srcW > 0 && srcH > 0) {
+            obs_source_inc_showing(targetSource);
+
             gs_matrix_push();
 
             // Position and rotation
@@ -124,6 +254,8 @@ namespace {
 
             obs_source_video_render(targetSource);
             gs_matrix_pop();
+
+            obs_source_dec_showing(targetSource);
         }
 
         obs_source_release(targetSource);
@@ -216,6 +348,10 @@ void CanvasSourceObs::RenderCanvas(const std::string& canvasId, uint32_t width, 
     gs_texture_t* inputTex = gs_texrender_get_texture(s_inputTexRender);
     if (!inputTex) return;
 
+    // Restore render target viewport and ortho projection for Output surface / Projector
+    gs_set_viewport(0, 0, width, height);
+    gs_ortho(0.0f, static_cast<float>(width), 0.0f, static_cast<float>(height), -100.0f, 100.0f);
+
     // 2. Render Upper Zone (Frames) onto the Output Surface
     auto frames = canvas->GetFrames();
     if (frames.empty()) {
@@ -247,20 +383,21 @@ void CanvasSourceObs::RenderCanvas(const std::string& canvasId, uint32_t width, 
 
         if (frame->output.subdivision > 1) {
             // Render via Grid Subdivision Mesh
-            if (!s_meshEffect) continue;
-
             int sub = frame->output.subdivision;
             int count = sub + 1;
             if (static_cast<int>(frame->output.grid_points.size()) != count * count) {
                 frame->output.RebuildGridPoints();
             }
 
-            gs_eparam_t* imageParam = gs_effect_get_param_by_name(s_meshEffect, "image");
-            gs_eparam_t* opParam = gs_effect_get_param_by_name(s_meshEffect, "opacity");
-            gs_effect_set_texture(imageParam, inputTex);
-            gs_effect_set_float(opParam, frame->input.opacity);
+            gs_effect_t* effect = s_meshEffect ? s_meshEffect : obs_get_base_effect(OBS_EFFECT_DEFAULT);
+            if (!effect) continue;
 
-            while (gs_effect_loop(s_meshEffect, "Draw")) {
+            gs_eparam_t* imageParam = gs_effect_get_param_by_name(effect, "image");
+            gs_eparam_t* opParam = gs_effect_get_param_by_name(effect, "opacity");
+            if (imageParam) gs_effect_set_texture(imageParam, inputTex);
+            if (opParam) gs_effect_set_float(opParam, frame->input.opacity);
+
+            while (gs_effect_loop(effect, "Draw")) {
                 gs_render_start(true);
                 for (int r = 0; r < sub; ++r) {
                     float rowV0 = v0 + (v1 - v0) * (static_cast<float>(r) / static_cast<float>(sub));
@@ -291,51 +428,75 @@ void CanvasSourceObs::RenderCanvas(const std::string& canvasId, uint32_t width, 
             }
         } else {
             // Render via True Projective Homography (4 Corners)
-            if (!s_homographyEffect) continue;
-
             Matrix3x3 invH;
-            if (!HomographySolver::FindInverseHomography(frame->output.corners, inW, inH, invH)) {
-                continue;
-            }
+            bool hasHomography = HomographySolver::FindInverseHomography(frame->output.corners, inW, inH, invH);
 
-            // Convert to 4x4 matrix for shader param
-            matrix4 shaderMat;
-            matrix4_identity(&shaderMat);
-            shaderMat.x.x = invH.m[0][0]; shaderMat.x.y = invH.m[0][1]; shaderMat.x.z = invH.m[0][2];
-            shaderMat.y.x = invH.m[1][0]; shaderMat.y.y = invH.m[1][1]; shaderMat.y.z = invH.m[1][2];
-            shaderMat.z.x = invH.m[2][0]; shaderMat.z.y = invH.m[2][1]; shaderMat.z.z = invH.m[2][2];
+            if (s_homographyEffect && hasHomography) {
+                // Convert to row-major 4x4 matrix for shader param
+                matrix4 shaderMat;
+                matrix4_identity(&shaderMat);
+                shaderMat.x.x = invH.m[0][0]; shaderMat.x.y = invH.m[0][1]; shaderMat.x.z = invH.m[0][2];
+                shaderMat.y.x = invH.m[1][0]; shaderMat.y.y = invH.m[1][1]; shaderMat.y.z = invH.m[1][2];
+                shaderMat.z.x = invH.m[2][0]; shaderMat.z.y = invH.m[2][1]; shaderMat.z.z = invH.m[2][2];
 
-            // Bounding rect enclosing the 4 corners
-            float minX = frame->output.corners[0].x;
-            float maxX = minX;
-            float minY = frame->output.corners[0].y;
-            float maxY = minY;
-            for (int i = 1; i < 4; ++i) {
-                minX = std::min(minX, frame->output.corners[i].x);
-                maxX = std::max(maxX, frame->output.corners[i].x);
-                minY = std::min(minY, frame->output.corners[i].y);
-                maxY = std::max(maxY, frame->output.corners[i].y);
-            }
+                // Bounding rect enclosing the 4 corners
+                float minX = frame->output.corners[0].x;
+                float maxX = minX;
+                float minY = frame->output.corners[0].y;
+                float maxY = minY;
+                for (int i = 1; i < 4; ++i) {
+                    minX = std::min(minX, frame->output.corners[i].x);
+                    maxX = std::max(maxX, frame->output.corners[i].x);
+                    minY = std::min(minY, frame->output.corners[i].y);
+                    maxY = std::max(maxY, frame->output.corners[i].y);
+                }
 
-            gs_eparam_t* imageParam = gs_effect_get_param_by_name(s_homographyEffect, "image");
-            gs_eparam_t* matParam = gs_effect_get_param_by_name(s_homographyEffect, "inv_homography");
-            gs_eparam_t* opParam = gs_effect_get_param_by_name(s_homographyEffect, "opacity");
+                gs_eparam_t* imageParam = gs_effect_get_param_by_name(s_homographyEffect, "image");
+                gs_eparam_t* matParam = gs_effect_get_param_by_name(s_homographyEffect, "inv_homography");
+                gs_eparam_t* uvParam = gs_effect_get_param_by_name(s_homographyEffect, "uv_bounds");
+                gs_eparam_t* opParam = gs_effect_get_param_by_name(s_homographyEffect, "opacity");
 
-            gs_effect_set_texture(imageParam, inputTex);
-            gs_effect_set_matrix4(matParam, &shaderMat);
-            gs_effect_set_float(opParam, frame->input.opacity);
+                vec4 uvBounds;
+                vec4_set(&uvBounds, u0, v0, u1, v1);
 
-            while (gs_effect_loop(s_homographyEffect, "Draw")) {
-                gs_render_start(true);
-                // Draw enclosing destination bounding box
-                gs_texcoord(u0, v0, 0); gs_vertex2f(minX, minY);
-                gs_texcoord(u1, v0, 0); gs_vertex2f(maxX, minY);
-                gs_texcoord(u0, v1, 0); gs_vertex2f(minX, maxY);
+                gs_effect_set_texture(imageParam, inputTex);
+                gs_effect_set_matrix4(matParam, &shaderMat);
+                if (uvParam) gs_effect_set_vec4(uvParam, &uvBounds);
+                gs_effect_set_float(opParam, frame->input.opacity);
 
-                gs_texcoord(u1, v0, 0); gs_vertex2f(maxX, minY);
-                gs_texcoord(u1, v1, 0); gs_vertex2f(maxX, maxY);
-                gs_texcoord(u0, v1, 0); gs_vertex2f(minX, maxY);
-                gs_render_stop(GS_TRIS);
+                while (gs_effect_loop(s_homographyEffect, "Draw")) {
+                    gs_render_start(true);
+                    // Draw enclosing destination bounding box
+                    gs_texcoord(u0, v0, 0); gs_vertex2f(minX, minY);
+                    gs_texcoord(u1, v0, 0); gs_vertex2f(maxX, minY);
+                    gs_texcoord(u0, v1, 0); gs_vertex2f(minX, maxY);
+
+                    gs_texcoord(u1, v0, 0); gs_vertex2f(maxX, minY);
+                    gs_texcoord(u1, v1, 0); gs_vertex2f(maxX, maxY);
+                    gs_texcoord(u0, v1, 0); gs_vertex2f(minX, maxY);
+                    gs_render_stop(GS_TRIS);
+                }
+            } else {
+                // Reliable Fallback: Render 2 triangles using standard OBS effect
+                gs_effect_t* defaultEffect = obs_get_base_effect(OBS_EFFECT_DEFAULT);
+                if (defaultEffect) {
+                    gs_eparam_t* imageParam = gs_effect_get_param_by_name(defaultEffect, "image");
+                    if (imageParam) gs_effect_set_texture(imageParam, inputTex);
+
+                    while (gs_effect_loop(defaultEffect, "Draw")) {
+                        gs_render_start(true);
+                        // Tri 1: TL (0) -> TR (1) -> BL (3)
+                        gs_texcoord(u0, v0, 0); gs_vertex2f(frame->output.corners[0].x, frame->output.corners[0].y);
+                        gs_texcoord(u1, v0, 0); gs_vertex2f(frame->output.corners[1].x, frame->output.corners[1].y);
+                        gs_texcoord(u0, v1, 0); gs_vertex2f(frame->output.corners[3].x, frame->output.corners[3].y);
+
+                        // Tri 2: TR (1) -> BR (2) -> BL (3)
+                        gs_texcoord(u1, v0, 0); gs_vertex2f(frame->output.corners[1].x, frame->output.corners[1].y);
+                        gs_texcoord(u1, v1, 0); gs_vertex2f(frame->output.corners[2].x, frame->output.corners[2].y);
+                        gs_texcoord(u0, v1, 0); gs_vertex2f(frame->output.corners[3].x, frame->output.corners[3].y);
+                        gs_render_stop(GS_TRIS);
+                    }
+                }
             }
         }
     }
