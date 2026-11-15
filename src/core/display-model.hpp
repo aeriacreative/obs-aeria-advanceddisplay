@@ -1,0 +1,92 @@
+#pragma once
+
+#include "display-types.hpp"
+#include <QObject>
+#include <memory>
+#include <vector>
+#include <string>
+
+namespace AeriaDisplay {
+
+class DisplayModel : public QObject {
+    Q_OBJECT
+
+public:
+    static DisplayModel& Instance();
+
+    void InitDefault(uint32_t width = 1920, uint32_t height = 1080);
+    bool LoadFromConfig(const DisplayConfig& config);
+    const DisplayConfig& GetConfig() const { return config_; }
+    DisplayConfig& GetConfigMutable() { return config_; }
+
+    // Canvas management
+    VirtualCanvas* GetActiveCanvas();
+    const VirtualCanvas* GetActiveCanvas() const;
+    VirtualCanvas* GetCanvasById(const std::string& id);
+    void SetActiveCanvas(const std::string& id);
+
+    std::string AddCanvas(const std::string& name = "New Canvas", uint32_t width = 1920, uint32_t height = 1080);
+    bool RemoveCanvas(const std::string& id);
+    bool MoveCanvas(const std::string& id, int delta); // -1 up, +1 down
+    void SetCanvasSize(const std::string& id, uint32_t w, uint32_t h);
+    void SetCanvasProjectorMonitor(const std::string& id, int monitorIndex);
+
+    // Source / Frame management
+    CanvasSource* GetSelectedSource();
+    const CanvasSource* GetSelectedSource() const;
+    CanvasSource* GetSourceById(const std::string& canvasId, const std::string& sourceId);
+    void SelectSource(const std::string& sourceId);
+    const std::string& GetSelectedSourceId() const { return selected_source_id_; }
+
+    std::string AddSource(const std::string& canvasId, SourceType type, const std::string& name = "", const std::string& targetName = "");
+    bool RemoveSource(const std::string& canvasId, const std::string& sourceId);
+    bool MoveSource(const std::string& canvasId, const std::string& sourceId, int delta);
+
+    void UpdateSourceInput(const std::string& canvasId, const std::string& sourceId, const InputTransform& input);
+    void UpdateSourceOutput(const std::string& canvasId, const std::string& sourceId, const OutputTransform& output);
+
+    // View tab & modes
+    CanvasViewTab GetActiveTab() const { return active_tab_; }
+    void SetActiveTab(CanvasViewTab tab);
+
+    OutputEditMode GetEditMode() const { return edit_mode_; }
+    void SetEditMode(OutputEditMode mode);
+
+    bool IsSnappingEnabled() const { return config_.snapping_enabled; }
+    void SetSnappingEnabled(bool enabled);
+
+    // Undo / Redo
+    void PushUndoState(const std::string& description = "");
+    bool CanUndo() const;
+    bool CanRedo() const;
+    void Undo();
+    void Redo();
+
+signals:
+    void ConfigChanged();
+    void ActiveCanvasChanged(const std::string& canvasId);
+    void CanvasListChanged();
+    void SourceListChanged();
+    void SelectedSourceChanged(const std::string& sourceId);
+    void SourceTransformChanged(const std::string& sourceId);
+    void TabChanged(CanvasViewTab tab);
+    void EditModeChanged(OutputEditMode mode);
+    void UndoRedoStateChanged();
+    void ProjectorMonitorChanged(const std::string& canvasId, int monitor);
+
+private:
+    explicit DisplayModel(QObject* parent = nullptr);
+    ~DisplayModel() override = default;
+
+    DisplayConfig config_;
+    std::string selected_source_id_;
+    CanvasViewTab active_tab_ = CanvasViewTab::Input;
+    OutputEditMode edit_mode_ = OutputEditMode::EditPoint;
+
+    // Undo / Redo stack of serialized states
+    std::vector<std::string> undo_stack_;
+    std::vector<std::string> redo_stack_;
+    bool is_undoing_redoing_ = false;
+};
+
+} // namespace AeriaDisplay
