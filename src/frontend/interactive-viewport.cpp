@@ -177,12 +177,15 @@ void InteractiveViewport::DrawInputCanvas(QPainter& p, VirtualCanvas* canvas, co
 
         // Capture live video feed
         QPixmap livePix;
+        int targetW = static_cast<int>(srcRect.width());
+        int targetH = static_cast<int>(srcRect.height());
+        if (targetW <= 0) targetW = static_cast<int>(src->input.width);
+        if (targetH <= 0) targetH = static_cast<int>(src->input.height);
+
         if (src->type == SourceType::ProgramOut) {
-            livePix = VideoFeedCapture::Instance().CaptureProgramOut(
-                static_cast<int>(src->input.width), static_cast<int>(src->input.height));
+            livePix = VideoFeedCapture::Instance().CaptureProgramOut(targetW, targetH);
         } else if (src->type == SourceType::Scene || src->type == SourceType::ObsSource) {
-            livePix = VideoFeedCapture::Instance().CaptureSourceByName(
-                src->target_name, static_cast<int>(src->input.width), static_cast<int>(src->input.height));
+            livePix = VideoFeedCapture::Instance().CaptureSourceByName(src->target_name, targetW, targetH);
         }
 
         p.save();
@@ -270,7 +273,42 @@ void InteractiveViewport::DrawOutputCanvas(QPainter& p, VirtualCanvas* canvas, c
     OutputEditMode editMode = DisplayModel::Instance().GetEditMode();
 
     // Capture Composite Input Video Feed to slice from
-    QPixmap inputPix = VideoFeedCapture::Instance().CaptureProgramOut(canvas->width, canvas->height);
+    QPixmap inputPix;
+    auto inputSources = canvas->GetInputSources();
+    if (inputSources.size() == 1) {
+        auto* src = inputSources.front();
+        if (src->type == SourceType::Scene || src->type == SourceType::ObsSource) {
+            inputPix = VideoFeedCapture::Instance().CaptureSourceByName(src->target_name, 960, 540);
+        } else {
+            inputPix = VideoFeedCapture::Instance().CaptureProgramOut(960, 540);
+        }
+    } else if (inputSources.size() > 1) {
+        int compW = 960;
+        int compH = 540;
+        QPixmap compPix(compW, compH);
+        compPix.fill(Qt::black);
+        QPainter cp(&compPix);
+        float sx = static_cast<float>(compW) / static_cast<float>(canvas->width > 0 ? canvas->width : 1920);
+        float sy = static_cast<float>(compH) / static_cast<float>(canvas->height > 0 ? canvas->height : 1080);
+        for (auto* src : inputSources) {
+            if (!src || !src->visible) continue;
+            int sw = static_cast<int>(src->input.width * sx);
+            int sh = static_cast<int>(src->input.height * sy);
+            QPixmap sp;
+            if (src->type == SourceType::ProgramOut) {
+                sp = VideoFeedCapture::Instance().CaptureProgramOut(sw, sh);
+            } else if (src->type == SourceType::Scene || src->type == SourceType::ObsSource) {
+                sp = VideoFeedCapture::Instance().CaptureSourceByName(src->target_name, sw, sh);
+            }
+            if (!sp.isNull()) {
+                cp.drawPixmap(static_cast<int>(src->input.x * sx), static_cast<int>(src->input.y * sy), sw, sh, sp);
+            }
+        }
+        cp.end();
+        inputPix = compPix;
+    } else {
+        inputPix = VideoFeedCapture::Instance().CaptureProgramOut(960, 540);
+    }
 
     auto frames = canvas->GetFrames();
     for (auto* frame : frames) {

@@ -2,6 +2,9 @@
 
 #include <QPixmap>
 #include <string>
+#include <vector>
+#include <unordered_map>
+#include <mutex>
 #include <obs.h>
 
 namespace AeriaDisplay {
@@ -16,6 +19,12 @@ public:
     // Captures a specific Scene or Source by name
     QPixmap CaptureSourceByName(const std::string& name, int targetW = 640, int targetH = 360);
 
+    // Synchronize which sources are kept active/showing for live playback
+    void SyncActiveSources(const std::vector<std::string>& sourceNames);
+
+    // Release all active tracked sources
+    void ReleaseAllActiveSources();
+
     // Cleans up persistent graphics resources on exit
     void ReleaseResources();
 
@@ -24,9 +33,10 @@ private:
     ~VideoFeedCapture();
 
     QPixmap CaptureSourceInternal(obs_source_t* source, int targetW, int targetH);
-    void SetActiveShowingSource(obs_source_t* source);
 
-    obs_source_t* active_showing_source_ = nullptr;
+    std::unordered_map<std::string, obs_source_t*> active_sources_;
+    std::mutex sources_mutex_;
+
     gs_texrender_t* texrender_ = nullptr;
     gs_stagesurf_t* stagesurf_ = nullptr;
     int current_w_ = 0;

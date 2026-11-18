@@ -1,6 +1,8 @@
 #include "advanced-display-window.hpp"
 #include "core/display-model.hpp"
 #include "core/display-serializer.hpp"
+#include "render/video-feed-capture.hpp"
+#include "render/projector-manager.hpp"
 #include "style-constants.hpp"
 #include "plugin-macros.h"
 #include <QVBoxLayout>
@@ -40,14 +42,36 @@ AdvancedDisplayWindow::AdvancedDisplayWindow(QWidget* parent)
     connect(viewport_, &InteractiveViewport::ZoomChanged, this, [this](float z) {
         lblZoom_->setText(QString("%1%").arg(static_cast<int>(z * 100)));
     });
+    connect(&DisplayModel::Instance(), &DisplayModel::ActiveCanvasChanged, this, [this](const std::string&) {
+        SyncActiveSources();
+    });
+    connect(&DisplayModel::Instance(), &DisplayModel::SourceListChanged, this, [this]() {
+        SyncActiveSources();
+    });
 }
 
 void AdvancedDisplayWindow::ShowEditor() {
     backup_config_json_ = DisplaySerializer::SaveToJsonString(DisplayModel::Instance().GetConfig());
+    SyncActiveSources();
     viewport_->ZoomFit();
     show();
     raise();
     activateWindow();
+}
+
+void AdvancedDisplayWindow::SyncActiveSources() {
+    auto* canvas = DisplayModel::Instance().GetActiveCanvas();
+    if (!canvas) {
+        VideoFeedCapture::Instance().ReleaseAllActiveSources();
+        return;
+    }
+    std::vector<std::string> names;
+    for (auto* s : canvas->GetInputSources()) {
+        if (!s->target_name.empty()) {
+            names.push_back(s->target_name);
+        }
+    }
+    VideoFeedCapture::Instance().SyncActiveSources(names);
 }
 
 void AdvancedDisplayWindow::SetupUI() {
@@ -376,6 +400,10 @@ void AdvancedDisplayWindow::OnSaveAndClose() {
         DisplaySerializer::ExportToFile(DisplayModel::Instance().GetConfig(), configFile);
     }
 
+    if (!ProjectorManager::Instance().HasAnyActiveProjector()) {
+        VideoFeedCapture::Instance().ReleaseAllActiveSources();
+    }
+
     accept();
 }
 
@@ -386,11 +414,18 @@ void AdvancedDisplayWindow::OnCancel() {
             DisplayModel::Instance().LoadFromConfig(original);
         }
     }
+
+    if (!ProjectorManager::Instance().HasAnyActiveProjector()) {
+        VideoFeedCapture::Instance().ReleaseAllActiveSources();
+    }
+
     reject();
 }
 
 void AdvancedDisplayWindow::closeEvent(QCloseEvent* event) {
-    // Projectors remain active in background
+    if (!ProjectorManager::Instance().HasAnyActiveProjector()) {
+        VideoFeedCapture::Instance().ReleaseAllActiveSources();
+    }
     event->accept();
 }
 

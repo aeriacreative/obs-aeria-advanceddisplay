@@ -45,6 +45,7 @@ private slots:
 private:
     void SetupUI();
     void UpdateTabAndModeUI();
+    void SyncActiveSources();
 
     // Left Column
     CanvasListWidget* canvasList_ = nullptr;

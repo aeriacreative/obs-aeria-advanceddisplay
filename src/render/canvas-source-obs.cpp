@@ -137,6 +137,7 @@ technique Draw
     struct CanvasSourceContext {
         obs_source_t* source = nullptr;
         std::string canvas_id;
+        std::vector<obs_source_t*> active_input_sources;
     };
 
     void LoadShaders() {
@@ -176,7 +177,57 @@ technique Draw
 
     void CanvasSourceDestroy(void* data) {
         auto* ctx = static_cast<CanvasSourceContext*>(data);
-        delete ctx;
+        if (ctx) {
+            for (auto* s : ctx->active_input_sources) {
+                if (s) {
+                    obs_source_dec_showing(s);
+                    obs_source_dec_active(s);
+                    obs_source_release(s);
+                }
+            }
+            ctx->active_input_sources.clear();
+            delete ctx;
+        }
+    }
+
+    void CanvasSourceActivate(void* data) {
+        auto* ctx = static_cast<CanvasSourceContext*>(data);
+        if (!ctx) return;
+        auto* canvas = DisplayModel::Instance().GetCanvasById(ctx->canvas_id);
+        if (!canvas) return;
+
+        for (auto* s : ctx->active_input_sources) {
+            if (s) {
+                obs_source_dec_showing(s);
+                obs_source_dec_active(s);
+                obs_source_release(s);
+            }
+        }
+        ctx->active_input_sources.clear();
+
+        for (auto* inSrc : canvas->GetInputSources()) {
+            if (!inSrc || inSrc->target_name.empty()) continue;
+            obs_source_t* s = obs_get_source_by_name(inSrc->target_name.c_str());
+            if (s) {
+                obs_source_inc_showing(s);
+                obs_source_inc_active(s);
+                ctx->active_input_sources.push_back(s);
+            }
+        }
+    }
+
+    void CanvasSourceDeactivate(void* data) {
+        auto* ctx = static_cast<CanvasSourceContext*>(data);
+        if (!ctx) return;
+
+        for (auto* s : ctx->active_input_sources) {
+            if (s) {
+                obs_source_dec_showing(s);
+                obs_source_dec_active(s);
+                obs_source_release(s);
+            }
+        }
+        ctx->active_input_sources.clear();
     }
 
     uint32_t CanvasSourceGetWidth(void* data) {
@@ -284,6 +335,10 @@ void CanvasSourceObs::RegisterSource() {
     s_canvasSourceInfo.get_width = CanvasSourceGetWidth;
     s_canvasSourceInfo.get_height = CanvasSourceGetHeight;
     s_canvasSourceInfo.video_render = CanvasSourceVideoRender;
+    s_canvasSourceInfo.activate = CanvasSourceActivate;
+    s_canvasSourceInfo.deactivate = CanvasSourceDeactivate;
+    s_canvasSourceInfo.show = CanvasSourceActivate;
+    s_canvasSourceInfo.hide = CanvasSourceDeactivate;
 
     obs_register_source(&s_canvasSourceInfo);
 }
