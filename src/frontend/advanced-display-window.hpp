@@ -19,10 +19,15 @@ public:
     explicit AdvancedDisplayWindow(QWidget* parent = nullptr);
     ~AdvancedDisplayWindow() override = default;
 
+public slots:
     void ShowEditor();
+    void PrepareForShutdown();
+    void OnObsThemeChanged();
 
 protected:
     void closeEvent(QCloseEvent* event) override;
+    void hideEvent(QHideEvent* event) override;
+    void changeEvent(QEvent* event) override;
 
 private slots:
     void OnTabInputClicked();

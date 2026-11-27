@@ -1,19 +1,27 @@
 #include "interactive-viewport.hpp"
 #include "core/display-model.hpp"
-#include "render/video-feed-capture.hpp"
+#include "render/canvas-source-obs.hpp"
 #include "style-constants.hpp"
-#include <QPainter>
-#include <QPainterPath>
-#include <QMouseEvent>
-#include <QWheelEvent>
-#include <QKeyEvent>
 #include <QContextMenuEvent>
+#include <QImage>
+#include <QKeyEvent>
 #include <QMenu>
-#include <obs.h>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QWheelEvent>
+#include <QWindow>
+#include <graphics/graphics.h>
+#include <graphics/vec4.h>
 #include <obs-frontend-api.h>
-#include <cmath>
 #include <algorithm>
-#include <limits>
+#include <cmath>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <Windows.h>
+#endif
 
 namespace AeriaDisplay {
 
@@ -21,6 +29,21 @@ namespace {
     constexpr float kDegToRad = 0.017453292519943295f;
     constexpr float kRadToDeg = 57.29577951308232f;
     constexpr float kRotateStalkPx = 22.0f;
+
+    uint32_t ColorToObsAbgr(const QColor& c) {
+        return static_cast<uint32_t>(c.red() & 0xFF)
+             | (static_cast<uint32_t>(c.green() & 0xFF) << 8)
+             | (static_cast<uint32_t>(c.blue() & 0xFF) << 16)
+             | (static_cast<uint32_t>(c.alpha() & 0xFF) << 24);
+    }
+
+    vec4 ToVec4(const QColor& c, float alphaOverride = -1.0f) {
+        vec4 v;
+        float a = (alphaOverride >= 0.0f) ? alphaOverride : c.alphaF();
+        vec4_set(&v, static_cast<float>(c.redF()), static_cast<float>(c.greenF()),
+                 static_cast<float>(c.blueF()), a);
+        return v;
+    }
 
     QPointF RotateVec(const QPointF& v, float angleDeg) {
         if (std::fabs(angleDeg) < 0.001f) return v;
@@ -36,7 +59,6 @@ namespace {
     }
 
     bool IsCornerHandle(int handleInt) {
-        // Matches HandleType::TL(1), TR(3), BR(5), BL(7)
         return handleInt == 1 || handleInt == 3 || handleInt == 5 || handleInt == 7;
     }
 
@@ -95,17 +117,6 @@ namespace {
         cropB = std::clamp(in.crop_bottom, 0.0f, std::max(0.0f, nativeH - cropT - 1.0f));
         croppedW = std::max(1.0f, nativeW - cropL - cropR);
         croppedH = std::max(1.0f, nativeH - cropT - cropB);
-    }
-
-    QRectF ComputeSourceSubRect(const InputTransform& in, const QPixmap& pix, float nativeW, float nativeH) {
-        float cropL, cropT, cropR, cropB, croppedW, croppedH;
-        ComputeClampedCrop(in, nativeW, nativeH, cropL, cropT, cropR, cropB, croppedW, croppedH);
-        return QRectF(
-            (cropL / std::max(1.0f, nativeW)) * pix.width(),
-            (cropT / std::max(1.0f, nativeH)) * pix.height(),
-            (croppedW / std::max(1.0f, nativeW)) * pix.width(),
-            (croppedH / std::max(1.0f, nativeH)) * pix.height()
-        );
     }
 
     struct SnapTargets {
@@ -171,27 +182,173 @@ namespace {
         return found;
     }
 
-    void DrawObsSelectionBox(QPainter& p,
-                             const QRectF& rect,
-                             const InputTransform* cropInfo,
-                             bool locked,
-                             bool allowRotate) {
+    // ─── GPU Vector Overlay Helpers (runs strictly on obs_graphics_thread) ──
+
+    void DrawSolidRectGPU(float x, float y, float w, float h, const QColor& c, float alphaOverride = -1.0f) {
+        gs_effect_t* solid = obs_get_base_effect(OBS_EFFECT_SOLID);
+        if (!solid) return;
+        gs_eparam_t* colorParam = gs_effect_get_param_by_name(solid, "color");
+        vec4 col = ToVec4(c, alphaOverride);
+        if (colorParam) gs_effect_set_vec4(colorParam, &col);
+
+        while (gs_effect_loop(solid, "Solid")) {
+            gs_render_start(true);
+            gs_vertex2f(x, y);
+            gs_vertex2f(x + w, y);
+            gs_vertex2f(x, y + h);
+
+            gs_vertex2f(x + w, y);
+            gs_vertex2f(x + w, y + h);
+            gs_vertex2f(x, y + h);
+            gs_render_stop(GS_TRIS);
+        }
+    }
+
+    void DrawSolidQuadGPU(const QPointF pts[4], const QColor& c, float alphaOverride = -1.0f) {
+        gs_effect_t* solid = obs_get_base_effect(OBS_EFFECT_SOLID);
+        if (!solid) return;
+        gs_eparam_t* colorParam = gs_effect_get_param_by_name(solid, "color");
+        vec4 col = ToVec4(c, alphaOverride);
+        if (colorParam) gs_effect_set_vec4(colorParam, &col);
+
+        while (gs_effect_loop(solid, "Solid")) {
+            gs_render_start(true);
+            gs_vertex2f(static_cast<float>(pts[0].x()), static_cast<float>(pts[0].y()));
+            gs_vertex2f(static_cast<float>(pts[1].x()), static_cast<float>(pts[1].y()));
+            gs_vertex2f(static_cast<float>(pts[3].x()), static_cast<float>(pts[3].y()));
+
+            gs_vertex2f(static_cast<float>(pts[1].x()), static_cast<float>(pts[1].y()));
+            gs_vertex2f(static_cast<float>(pts[2].x()), static_cast<float>(pts[2].y()));
+            gs_vertex2f(static_cast<float>(pts[3].x()), static_cast<float>(pts[3].y()));
+            gs_render_stop(GS_TRIS);
+        }
+    }
+
+    void DrawLineGPU(const QPointF& a, const QPointF& b, float thickness, const QColor& c, float alphaOverride = -1.0f) {
+        double dx = b.x() - a.x();
+        double dy = b.y() - a.y();
+        double len = std::hypot(dx, dy);
+        if (len < 1e-4) return;
+
+        double nx = (-dy / len) * (thickness * 0.5);
+        double ny = (dx / len) * (thickness * 0.5);
+
+        gs_effect_t* solid = obs_get_base_effect(OBS_EFFECT_SOLID);
+        if (!solid) return;
+        gs_eparam_t* colorParam = gs_effect_get_param_by_name(solid, "color");
+        vec4 col = ToVec4(c, alphaOverride);
+        if (colorParam) gs_effect_set_vec4(colorParam, &col);
+
+        float x0 = static_cast<float>(a.x() + nx), y0 = static_cast<float>(a.y() + ny);
+        float x1 = static_cast<float>(b.x() + nx), y1 = static_cast<float>(b.y() + ny);
+        float x2 = static_cast<float>(b.x() - nx), y2 = static_cast<float>(b.y() - ny);
+        float x3 = static_cast<float>(a.x() - nx), y3 = static_cast<float>(a.y() - ny);
+
+        while (gs_effect_loop(solid, "Solid")) {
+            gs_render_start(true);
+            gs_vertex2f(x0, y0);
+            gs_vertex2f(x1, y1);
+            gs_vertex2f(x3, y3);
+
+            gs_vertex2f(x1, y1);
+            gs_vertex2f(x2, y2);
+            gs_vertex2f(x3, y3);
+            gs_render_stop(GS_TRIS);
+        }
+    }
+
+    void DrawDashedLineGPU(const QPointF& a, const QPointF& b, float thickness,
+                           float dashLen, float gapLen, const QColor& c, float alphaOverride = -1.0f) {
+        double dx = b.x() - a.x();
+        double dy = b.y() - a.y();
+        double total = std::hypot(dx, dy);
+        if (total < 1e-4) return;
+
+        double ux = dx / total;
+        double uy = dy / total;
+        double step = dashLen + gapLen;
+        if (step <= 0.1) step = 8.0;
+
+        for (double pos = 0.0; pos < total; pos += step) {
+            double endPos = std::min(total, pos + dashLen);
+            QPointF p0(a.x() + ux * pos, a.y() + uy * pos);
+            QPointF p1(a.x() + ux * endPos, a.y() + uy * endPos);
+            DrawLineGPU(p0, p1, thickness, c, alphaOverride);
+        }
+    }
+
+    void DrawCircleGPU(const QPointF& center, float radius, const QColor& fillCol, const QColor& borderCol, float borderThick) {
+        constexpr int kSegs = 18;
+        gs_effect_t* solid = obs_get_base_effect(OBS_EFFECT_SOLID);
+        if (!solid) return;
+        gs_eparam_t* colorParam = gs_effect_get_param_by_name(solid, "color");
+
+        if (borderThick > 0.0f) {
+            vec4 bVec = ToVec4(borderCol);
+            if (colorParam) gs_effect_set_vec4(colorParam, &bVec);
+            float outerR = radius + borderThick * 0.5f;
+            while (gs_effect_loop(solid, "Solid")) {
+                gs_render_start(true);
+                for (int i = 0; i < kSegs; ++i) {
+                    float a0 = (2.0f * 3.14159265f * i) / kSegs;
+                    float a1 = (2.0f * 3.14159265f * (i + 1)) / kSegs;
+                    gs_vertex2f(static_cast<float>(center.x()), static_cast<float>(center.y()));
+                    gs_vertex2f(static_cast<float>(center.x()) + std::cos(a0) * outerR,
+                                static_cast<float>(center.y()) + std::sin(a0) * outerR);
+                    gs_vertex2f(static_cast<float>(center.x()) + std::cos(a1) * outerR,
+                                static_cast<float>(center.y()) + std::sin(a1) * outerR);
+                }
+                gs_render_stop(GS_TRIS);
+            }
+        }
+
+        vec4 fVec = ToVec4(fillCol);
+        if (colorParam) gs_effect_set_vec4(colorParam, &fVec);
+        while (gs_effect_loop(solid, "Solid")) {
+            gs_render_start(true);
+            for (int i = 0; i < kSegs; ++i) {
+                float a0 = (2.0f * 3.14159265f * i) / kSegs;
+                float a1 = (2.0f * 3.14159265f * (i + 1)) / kSegs;
+                gs_vertex2f(static_cast<float>(center.x()), static_cast<float>(center.y()));
+                gs_vertex2f(static_cast<float>(center.x()) + std::cos(a0) * radius,
+                            static_cast<float>(center.y()) + std::sin(a0) * radius);
+                gs_vertex2f(static_cast<float>(center.x()) + std::cos(a1) * radius,
+                            static_cast<float>(center.y()) + std::sin(a1) * radius);
+            }
+            gs_render_stop(GS_TRIS);
+        }
+    }
+
+    void DrawObsSelectionBoxGPU(const QRectF& rect,
+                                const InputTransform* cropInfo,
+                                bool locked,
+                                bool allowRotate,
+                                float pxToCanvas,
+                                const QColor& selectRed,
+                                const QColor& cropGreen) {
         float cropL = cropInfo ? (cropInfo->flip_h ? cropInfo->crop_right : cropInfo->crop_left) : 0.0f;
         float cropR = cropInfo ? (cropInfo->flip_h ? cropInfo->crop_left : cropInfo->crop_right) : 0.0f;
         float cropT = cropInfo ? (cropInfo->flip_v ? cropInfo->crop_bottom : cropInfo->crop_top) : 0.0f;
         float cropB = cropInfo ? (cropInfo->flip_v ? cropInfo->crop_top : cropInfo->crop_bottom) : 0.0f;
 
-        QColor boxRed = locked ? QColor("#8F4043") : QColor("#FF0000");
-        QColor cropGreen("#00E040");
-        Qt::PenStyle baseStyle = locked ? Qt::DashLine : Qt::SolidLine;
+        QColor boxCol = selectRed;
+        if (locked) {
+            boxCol = QColor(selectRed.red() * 3 / 5, selectRed.green() + 60, selectRed.blue() + 60, 190);
+        }
+
+        float lineThick = 1.6f * pxToCanvas;
+        float cropThick = 2.2f * pxToCanvas;
+        float dashLen = 6.0f * pxToCanvas;
+        float gapLen = 4.0f * pxToCanvas;
 
         auto drawEdge = [&](const QPointF& a, const QPointF& b, bool cropped) {
             if (cropped && !locked) {
-                p.setPen(QPen(cropGreen, 2.0f, Qt::DashLine));
+                DrawDashedLineGPU(a, b, cropThick, dashLen, gapLen, cropGreen, 1.0f);
+            } else if (locked) {
+                DrawDashedLineGPU(a, b, lineThick, dashLen, gapLen, boxCol, 0.85f);
             } else {
-                p.setPen(QPen(boxRed, 1.5f, baseStyle));
+                DrawLineGPU(a, b, lineThick, boxCol, 1.0f);
             }
-            p.drawLine(a, b);
         };
 
         drawEdge(rect.topLeft(), rect.topRight(), cropT > 0.5f);
@@ -201,192 +358,655 @@ namespace {
 
         if (locked) return;
 
-        // 8 square OBS Red handles
-        const float hs = 7.0f;
-        p.setBrush(boxRed);
-        p.setPen(QPen(QColor("#200000"), 1.0f));
-        auto drawH = [&](double x, double y) {
-            p.drawRect(QRectF(x - hs * 0.5, y - hs * 0.5, hs, hs));
+        float hs = 7.0f * pxToCanvas;
+        float bdr = 1.0f * pxToCanvas;
+        QColor handleBorder(25, 0, 0);
+        auto drawHandle = [&](double x, double y) {
+            DrawSolidRectGPU(static_cast<float>(x) - hs * 0.5f - bdr * 0.5f,
+                             static_cast<float>(y) - hs * 0.5f - bdr * 0.5f,
+                             hs + bdr, hs + bdr, handleBorder, 1.0f);
+            DrawSolidRectGPU(static_cast<float>(x) - hs * 0.5f,
+                             static_cast<float>(y) - hs * 0.5f,
+                             hs, hs, selectRed, 1.0f);
         };
 
-        drawH(rect.left(), rect.top());
-        drawH(rect.center().x(), rect.top());
-        drawH(rect.right(), rect.top());
-        drawH(rect.right(), rect.center().y());
-        drawH(rect.right(), rect.bottom());
-        drawH(rect.center().x(), rect.bottom());
-        drawH(rect.left(), rect.bottom());
-        drawH(rect.left(), rect.center().y());
+        drawHandle(rect.left(), rect.top());
+        drawHandle(rect.center().x(), rect.top());
+        drawHandle(rect.right(), rect.top());
+        drawHandle(rect.right(), rect.center().y());
+        drawHandle(rect.right(), rect.bottom());
+        drawHandle(rect.center().x(), rect.bottom());
+        drawHandle(rect.left(), rect.bottom());
+        drawHandle(rect.left(), rect.center().y());
 
         if (allowRotate) {
             QPointF topMid(rect.center().x(), rect.top());
-            QPointF rotCenter(rect.center().x(), rect.top() - kRotateStalkPx);
-            p.setPen(QPen(boxRed, 1.5f));
-            p.drawLine(topMid, rotCenter);
-            p.setBrush(boxRed);
-            p.setPen(QPen(QColor("#200000"), 1.0f));
-            p.drawEllipse(rotCenter, 4.5, 4.5);
+            QPointF rotCenter(rect.center().x(), rect.top() - kRotateStalkPx * pxToCanvas);
+            DrawLineGPU(topMid, rotCenter, lineThick, selectRed, 1.0f);
+            DrawCircleGPU(rotCenter, 4.5f * pxToCanvas, selectRed, handleBorder, bdr);
         }
-    }
-
-    QPixmap ComposeCanvasPreview(VirtualCanvas& canvas, int maxW, int maxH, int depth = 0);
-
-    QPixmap CaptureCanvasSourcePreview(const CanvasSource& src, const std::string& ownerCanvasId,
-                                       int targetW, int targetH, int depth = 0) {
-        if (src.type == SourceType::ProgramOut) {
-            return VideoFeedCapture::Instance().CaptureProgramOut(targetW, targetH);
-        }
-        if (src.type == SourceType::Scene || src.type == SourceType::ObsSource) {
-            return VideoFeedCapture::Instance().CaptureSourceByName(src.target_name, targetW, targetH);
-        }
-        if (src.type == SourceType::Canvas && depth < 3 &&
-            !src.target_name.empty() && src.target_name != ownerCanvasId) {
-            VirtualCanvas subCanvas;
-            if (DisplayModel::Instance().GetCanvasSnapshot(src.target_name, subCanvas)) {
-                return ComposeCanvasPreview(subCanvas, std::clamp(targetW, 64, 960),
-                                            std::clamp(targetH, 64, 540), depth + 1);
-            }
-        }
-        return QPixmap();
-    }
-
-    QPixmap ComposeCanvasPreview(VirtualCanvas& canvas, int maxW, int maxH, int depth) {
-        auto inputSources = canvas.GetInputSources();
-        if (inputSources.empty()) {
-            return QPixmap();
-        }
-
-        float cw = static_cast<float>(canvas.width > 0 ? canvas.width : 1920);
-        float ch = static_cast<float>(canvas.height > 0 ? canvas.height : 1080);
-        float fitScale = std::min(static_cast<float>(maxW) / cw, static_cast<float>(maxH) / ch);
-        int compW = std::clamp(static_cast<int>(std::round(cw * fitScale)), 64, maxW);
-        int compH = std::clamp(static_cast<int>(std::round(ch * fitScale)), 64, maxH);
-
-        QPixmap compPix(compW, compH);
-        compPix.fill(Qt::transparent);
-        QPainter cp(&compPix);
-        cp.setRenderHint(QPainter::SmoothPixmapTransform, true);
-        float sx = static_cast<float>(compW) / cw;
-        float sy = static_cast<float>(compH) / ch;
-
-        for (auto* src : inputSources) {
-            if (!src || !src->visible) continue;
-            QRectF r(src->input.x * sx, src->input.y * sy, src->input.width * sx, src->input.height * sy);
-            int sw = std::max(1, static_cast<int>(std::round(r.width())));
-            int sh = std::max(1, static_cast<int>(std::round(r.height())));
-
-            float nativeW = 1920.0f, nativeH = 1080.0f;
-            GetSourceNativeSize(*src, canvas, nativeW, nativeH);
-            float cropL, cropT, cropR, cropB, croppedW, croppedH;
-            ComputeClampedCrop(src->input, nativeW, nativeH, cropL, cropT, cropR, cropB, croppedW, croppedH);
-
-            int capW = std::clamp(static_cast<int>(std::round(sw * (nativeW / croppedW))), 64, 1920);
-            int capH = std::clamp(static_cast<int>(std::round(sh * (nativeH / croppedH))), 64, 1080);
-            QPixmap sp = CaptureCanvasSourcePreview(*src, canvas.id, capW, capH, depth);
-            if (!sp.isNull()) {
-                QRectF subRect = ComputeSourceSubRect(src->input, sp, nativeW, nativeH);
-                cp.save();
-                cp.translate(r.center());
-                if (std::fabs(src->input.rotation) > 0.01f) cp.rotate(src->input.rotation);
-                if (src->input.flip_h || src->input.flip_v) {
-                    cp.scale(src->input.flip_h ? -1.0 : 1.0, src->input.flip_v ? -1.0 : 1.0);
-                }
-                cp.translate(-r.width() * 0.5, -r.height() * 0.5);
-                cp.setOpacity(src->input.opacity);
-                cp.drawPixmap(QRectF(0, 0, sw, sh), sp, subRect);
-                cp.restore();
-            }
-        }
-        cp.end();
-        return compPix;
     }
 }
 
 InteractiveViewport::InteractiveViewport(QWidget* parent) : QWidget(parent) {
+    setAttribute(Qt::WA_PaintOnScreen);
+    setAttribute(Qt::WA_StaticContents);
+    setAttribute(Qt::WA_NoSystemBackground);
+    setAttribute(Qt::WA_OpaquePaintEvent);
+    setAttribute(Qt::WA_DontCreateNativeAncestors);
+    setAttribute(Qt::WA_NativeWindow);
+
     setMouseTracking(true);
     setFocusPolicy(Qt::StrongFocus);
-    setStyleSheet("background: #1D2026;");
 
-    // 30 FPS Live Preview Refresh Timer
-    refresh_timer_ = new QTimer(this);
-    connect(refresh_timer_, &QTimer::timeout, this, [this]() {
-        if (isVisible()) {
-            update();
-        }
-    });
-    refresh_timer_->start(33);
+    SyncRenderState();
 
     connect(&DisplayModel::Instance(), &DisplayModel::ActiveCanvasChanged, this, [this](const std::string&) {
         ZoomFit();
-        update();
+        SyncRenderState();
     });
     connect(&DisplayModel::Instance(), &DisplayModel::SourceTransformChanged, this, [this](const std::string&) {
-        update();
+        SyncRenderState();
     });
     connect(&DisplayModel::Instance(), &DisplayModel::SourceListChanged, this, [this]() {
-        update();
+        SyncRenderState();
     });
     connect(&DisplayModel::Instance(), &DisplayModel::ConfigChanged, this, [this]() {
-        update();
+        SyncRenderState();
     });
     connect(&DisplayModel::Instance(), &DisplayModel::TabChanged, this, [this](CanvasViewTab) {
-        update();
+        SyncRenderState();
     });
     connect(&DisplayModel::Instance(), &DisplayModel::EditModeChanged, this, [this](OutputEditMode) {
-        update();
+        SyncRenderState();
     });
     connect(&DisplayModel::Instance(), &DisplayModel::SelectedSourceChanged, this, [this](const std::string&) {
-        update();
+        SyncRenderState();
     });
+}
+
+InteractiveViewport::~InteractiveViewport() {
+    ShutdownDisplay();
+}
+
+void InteractiveViewport::DestroyLabelTexturesLocked() {
+    for (auto& kv : label_textures_) {
+        if (kv.second.tex) {
+            gs_texture_destroy(kv.second.tex);
+            kv.second.tex = nullptr;
+        }
+    }
+    label_textures_.clear();
+}
+
+void InteractiveViewport::ShutdownDisplay() {
+    destroying_ = true;
+    if (display_) {
+        obs_display_remove_draw_callback(display_, DrawCallback, this);
+        obs_display_destroy(display_);
+        display_ = nullptr;
+    }
+
+    if (!label_textures_.empty()) {
+        obs_enter_graphics();
+        DestroyLabelTexturesLocked();
+        obs_leave_graphics();
+    }
+}
+
+QSize InteractiveViewport::GetPixelSize() const {
+    qreal dpr = devicePixelRatioF();
+    return QSize(std::max(1, static_cast<int>(std::round(width() * dpr))),
+                 std::max(1, static_cast<int>(std::round(height() * dpr))));
+}
+
+void InteractiveViewport::CreateDisplay() {
+    if (display_ || destroying_ || !isVisible() || width() <= 0 || height() <= 0) {
+        return;
+    }
+
+    QWindow* wh = windowHandle();
+    if (!wh) {
+        winId();
+        wh = windowHandle();
+    }
+    if (!wh) return;
+
+    if (!window_signals_connected_) {
+        window_signals_connected_ = true;
+        connect(wh, &QWindow::visibleChanged, this, [this](bool visible) {
+            if (visible && !display_) {
+                CreateDisplay();
+            } else if (display_) {
+                obs_display_set_enabled(display_, visible);
+                if (visible) {
+                    QSize ps = GetPixelSize();
+                    obs_display_resize(display_, static_cast<uint32_t>(ps.width()), static_cast<uint32_t>(ps.height()));
+                    SyncRenderState();
+                }
+            }
+        });
+        connect(wh, &QWindow::screenChanged, this, [this](QScreen*) {
+            if (display_) {
+                QSize ps = GetPixelSize();
+                obs_display_resize(display_, static_cast<uint32_t>(ps.width()), static_cast<uint32_t>(ps.height()));
+                obs_display_update_color_space(display_);
+            }
+            SyncRenderState();
+        });
+    }
+
+    if (!wh->isExposed()) return;
+
+    SyncRenderState();
+    uint32_t bgCol = 0;
+    {
+        std::lock_guard<std::mutex> lock(render_state_mutex_);
+        bgCol = ColorToObsAbgr(render_state_.workspaceBg);
+    }
+
+    QSize ps = GetPixelSize();
+    gs_init_data info = {};
+    info.cx = static_cast<uint32_t>(ps.width());
+    info.cy = static_cast<uint32_t>(ps.height());
+    info.format = GS_BGRA;
+    info.zsformat = GS_ZS_NONE;
+#ifdef _WIN32
+    info.window.hwnd = reinterpret_cast<HWND>(wh->winId());
+#elif __APPLE__
+    info.window.view = reinterpret_cast<id>(wh->winId());
+#else
+    info.window.id = wh->winId();
+#endif
+
+    display_ = obs_display_create(&info, bgCol);
+    if (display_) {
+        obs_display_add_draw_callback(display_, DrawCallback, this);
+        obs_display_set_enabled(display_, isVisible());
+    }
+}
+
+void InteractiveViewport::SyncRenderState() {
+    const QPalette pal = palette();
+    const QColor winCol = pal.color(QPalette::Window);
+    const bool isLight = (winCol.lightness() > 128);
+    QColor workBg = isLight ? winCol.darker(108) : winCol.darker(125);
+    QColor borderCol = pal.color(QPalette::Mid);
+    QColor baseCol = pal.color(QPalette::Base);
+    QColor badgeBg(baseCol.red(), baseCol.green(), baseCol.blue(), 220);
+    QColor badgeText = pal.color(QPalette::Text);
+
+    QColor selRed, cropGreen, pinBlue;
+    GetObsAccessibilityColors(selRed, cropGreen, pinBlue);
+
+    bool bgChanged = false;
+    uint32_t newBgAbgr = ColorToObsAbgr(workBg);
+
+    {
+        std::lock_guard<std::mutex> lock(render_state_mutex_);
+        bgChanged = (render_state_.workspaceBg != workBg);
+        render_state_.zoom = zoom_;
+        render_state_.panX = static_cast<float>(pan_offset_.x());
+        render_state_.panY = static_cast<float>(pan_offset_.y());
+        render_state_.dpr = static_cast<float>(std::max(1.0, devicePixelRatioF()));
+        render_state_.selectedId = DisplayModel::Instance().GetSelectedSourceId();
+        render_state_.activeTab = DisplayModel::Instance().GetActiveTab();
+        render_state_.editMode = DisplayModel::Instance().GetEditMode();
+        render_state_.snapEnabled = DisplayModel::Instance().IsSnappingEnabled();
+        render_state_.snapX = active_snap_x_;
+        render_state_.snapY = active_snap_y_;
+        render_state_.workspaceBg = workBg;
+        render_state_.canvasBorder = borderCol;
+        render_state_.selectRed = selRed;
+        render_state_.cropGreen = cropGreen;
+        render_state_.pinBlue = pinBlue;
+        render_state_.badgeBg = badgeBg;
+        render_state_.badgeBorder = borderCol;
+        render_state_.badgeText = badgeText;
+    }
+
+    if (bgChanged && display_) {
+        obs_display_set_background_color(display_, newBgAbgr);
+    }
+}
+
+void InteractiveViewport::RefreshTheme() {
+    {
+        std::lock_guard<std::mutex> lock(render_state_mutex_);
+        invalidate_label_cache_ = true;
+    }
+    SyncRenderState();
+}
+
+void InteractiveViewport::showEvent(QShowEvent* event) {
+    QWidget::showEvent(event);
+    CreateDisplay();
+    if (display_) {
+        obs_display_set_enabled(display_, true);
+        QSize ps = GetPixelSize();
+        obs_display_resize(display_, static_cast<uint32_t>(ps.width()), static_cast<uint32_t>(ps.height()));
+    }
+    RefreshTheme();
+}
+
+void InteractiveViewport::hideEvent(QHideEvent* event) {
+    QWidget::hideEvent(event);
+    if (display_) {
+        obs_display_set_enabled(display_, false);
+    }
+}
+
+void InteractiveViewport::paintEvent(QPaintEvent* event) {
+    CreateDisplay();
+    QWidget::paintEvent(event);
+}
+
+void InteractiveViewport::moveEvent(QMoveEvent* event) {
+    QWidget::moveEvent(event);
+    if (display_) {
+        obs_display_update_color_space(display_);
+    }
+}
+
+void InteractiveViewport::resizeEvent(QResizeEvent* event) {
+    QWidget::resizeEvent(event);
+    CreateDisplay();
+    if (display_ && isVisible()) {
+        QSize ps = GetPixelSize();
+        obs_display_resize(display_, static_cast<uint32_t>(ps.width()), static_cast<uint32_t>(ps.height()));
+    }
+    if (zoom_ <= 1.0f && drag_mode_ == DragMode::None) {
+        ZoomFit();
+    } else {
+        SyncRenderState();
+    }
+}
+
+void InteractiveViewport::changeEvent(QEvent* event) {
+    QWidget::changeEvent(event);
+    if (event->type() == QEvent::PaletteChange || event->type() == QEvent::StyleChange) {
+        RefreshTheme();
+    }
+}
+
+bool InteractiveViewport::nativeEvent(const QByteArray&, void* message, qintptr*) {
+#ifdef _WIN32
+    const MSG* msg = static_cast<const MSG*>(message);
+    if (msg && msg->message == WM_DISPLAYCHANGE && display_) {
+        obs_display_update_color_space(display_);
+    }
+#else
+    (void)message;
+#endif
+    return false;
+}
+
+InteractiveViewport::CachedLabelTex& InteractiveViewport::GetOrCreateLabelTexture(
+    const std::string& key,
+    const QString& text,
+    int logicalW,
+    int logicalH,
+    float dpr,
+    const QColor& bg,
+    const QColor& border,
+    const QColor& fg,
+    bool circle)
+{
+    auto it = label_textures_.find(key);
+    if (it != label_textures_.end() && it->second.tex) {
+        return it->second;
+    }
+
+    uint32_t pw = static_cast<uint32_t>(std::max(4, static_cast<int>(std::round(logicalW * dpr))));
+    uint32_t ph = static_cast<uint32_t>(std::max(4, static_cast<int>(std::round(logicalH * dpr))));
+
+    QImage img(static_cast<int>(pw), static_cast<int>(ph), QImage::Format_RGBA8888);
+    img.fill(Qt::transparent);
+
+    QPainter p(&img);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setRenderHint(QPainter::TextAntialiasing, true);
+    p.scale(dpr, dpr);
+
+    QRectF r(0.75, 0.75, logicalW - 1.5, logicalH - 1.5);
+    p.setBrush(bg);
+    p.setPen(QPen(border, 1.2));
+    if (circle) {
+        p.drawEllipse(r);
+    } else {
+        p.drawRoundedRect(r, 3.0, 3.0);
+    }
+
+    p.setPen(fg);
+    QFont f = font();
+    f.setBold(true);
+    f.setPointSizeF(circle ? 7.5 : 8.5);
+    p.setFont(f);
+    p.drawText(QRectF(0, 0, logicalW, logicalH), Qt::AlignCenter, text);
+    p.end();
+
+    const uint8_t* dataPtr = img.constBits();
+    CachedLabelTex entry;
+    entry.tex = gs_texture_create(pw, ph, GS_RGBA, 1, &dataPtr, 0);
+    entry.w = pw;
+    entry.h = ph;
+    label_textures_[key] = entry;
+    return label_textures_[key];
+}
+
+void InteractiveViewport::DrawCallback(void* param, uint32_t cx, uint32_t cy) {
+    auto* self = static_cast<InteractiveViewport*>(param);
+    if (self && !self->destroying_) {
+        self->RenderOnGraphicsThread(cx, cy);
+    }
+}
+
+void InteractiveViewport::RenderOnGraphicsThread(uint32_t cx, uint32_t cy) {
+    if (cx == 0 || cy == 0) return;
+
+    RenderState st;
+    bool needCacheClear = false;
+    {
+        std::lock_guard<std::mutex> lock(render_state_mutex_);
+        st = render_state_;
+        needCacheClear = invalidate_label_cache_;
+        invalidate_label_cache_ = false;
+    }
+
+    if (needCacheClear) {
+        DestroyLabelTexturesLocked();
+    }
+
+    gs_ortho(0.0f, static_cast<float>(cx), 0.0f, static_cast<float>(cy), -100.0f, 100.0f);
+
+    gs_blend_state_push();
+    gs_reset_blend_state();
+
+    auto* activePtr = DisplayModel::Instance().GetActiveCanvas();
+    VirtualCanvas canvas;
+    if (!activePtr || !DisplayModel::Instance().GetCanvasSnapshot(activePtr->id, canvas)) {
+        auto& emptyTex = GetOrCreateLabelTexture(
+            "__no_canvas__", "No Virtual Canvas — Click '+' to create one",
+            320, 34, st.dpr, st.badgeBg, st.badgeBorder, st.badgeText, false);
+        if (emptyTex.tex) {
+            gs_effect_t* defFx = obs_get_base_effect(OBS_EFFECT_DEFAULT);
+            if (defFx) {
+                gs_matrix_push();
+                gs_matrix_translate3f((cx - emptyTex.w) * 0.5f, (cy - emptyTex.h) * 0.5f, 0.0f);
+                gs_eparam_t* imgParam = gs_effect_get_param_by_name(defFx, "image");
+                if (imgParam) gs_effect_set_texture(imgParam, emptyTex.tex);
+                while (gs_effect_loop(defFx, "Draw")) {
+                    gs_draw_sprite(emptyTex.tex, 0, emptyTex.w, emptyTex.h);
+                }
+                gs_matrix_pop();
+            }
+        }
+        gs_blend_state_pop();
+        return;
+    }
+
+    float cw = static_cast<float>(canvas.width > 0 ? canvas.width : 1920);
+    float ch = static_cast<float>(canvas.height > 0 ? canvas.height : 1080);
+    float pxToCanvas = 1.0f / std::max(0.05f, st.zoom);
+    float invDprZoom = 1.0f / std::max(0.05f, st.zoom * st.dpr);
+
+    auto drawSpriteLabel = [&](const std::string& key, const QString& text, const QPointF& centerCanvas,
+                               int logW, int logH, const QColor& bg, const QColor& bdr, const QColor& fg, bool circle) {
+        auto& texEntry = GetOrCreateLabelTexture(key, text, logW, logH, st.dpr, bg, bdr, fg, circle);
+        if (!texEntry.tex) return;
+        gs_effect_t* defFx = obs_get_base_effect(OBS_EFFECT_DEFAULT);
+        if (!defFx) return;
+
+        gs_matrix_push();
+        gs_matrix_translate3f(static_cast<float>(centerCanvas.x()) - (logW * 0.5f) * pxToCanvas,
+                              static_cast<float>(centerCanvas.y()) - (logH * 0.5f) * pxToCanvas, 0.0f);
+        gs_matrix_scale3f(invDprZoom, invDprZoom, 1.0f);
+        gs_eparam_t* imgParam = gs_effect_get_param_by_name(defFx, "image");
+        if (imgParam) gs_effect_set_texture(imgParam, texEntry.tex);
+        while (gs_effect_loop(defFx, "Draw")) {
+            gs_draw_sprite(texEntry.tex, 0, texEntry.w, texEntry.h);
+        }
+        gs_matrix_pop();
+    };
+
+    gs_matrix_push();
+    gs_matrix_translate3f(st.panX * st.dpr, st.panY * st.dpr, 0.0f);
+    gs_matrix_scale3f(st.zoom * st.dpr, st.zoom * st.dpr, 1.0f);
+
+    // 1. Pure black canvas background (OBS Preview style)
+    DrawSolidRectGPU(0.0f, 0.0f, cw, ch, QColor(0, 0, 0), 1.0f);
+
+    // 2. Render GPU Video Composition via OBS Graphics Pipeline (no CPU readback)
+    if (!canvas.sources.empty()) {
+        if (st.activeTab == CanvasViewTab::Input) {
+            CanvasSourceObs::RenderCanvasInputPreview(canvas.id);
+        } else {
+            CanvasSourceObs::RenderCanvasOutputPreview(canvas.id, canvas.width, canvas.height);
+        }
+    }
+
+    gs_reset_blend_state();
+
+    // 3. Neutral canvas boundary frame (no bright red outer border)
+    float bdrThick = 1.0f * pxToCanvas;
+    DrawLineGPU(QPointF(0, 0), QPointF(cw, 0), bdrThick, st.canvasBorder, 0.9f);
+    DrawLineGPU(QPointF(cw, 0), QPointF(cw, ch), bdrThick, st.canvasBorder, 0.9f);
+    DrawLineGPU(QPointF(cw, ch), QPointF(0, ch), bdrThick, st.canvasBorder, 0.9f);
+    DrawLineGPU(QPointF(0, ch), QPointF(0, 0), bdrThick, st.canvasBorder, 0.9f);
+
+    // 4. Vector UI Overlays (Frames, OBS Transform Box, Crop Lines, Rotate Handle, Edit Point Pins)
+    auto frames = canvas.GetFrames();
+    if (st.activeTab == CanvasViewTab::Input) {
+        const CanvasSource* selectedInput = nullptr;
+        auto inputs = canvas.GetInputSources();
+        for (auto* src : inputs) {
+            if (src && src->visible && src->id == st.selectedId) {
+                selectedInput = src;
+                break;
+            }
+        }
+
+        for (auto* frame : frames) {
+            if (!frame || !frame->visible) continue;
+            bool isSel = (frame->id == st.selectedId);
+            QRectF fr(frame->input.x, frame->input.y, frame->input.width, frame->input.height);
+
+            DrawSolidRectGPU(static_cast<float>(fr.x()), static_cast<float>(fr.y()),
+                             static_cast<float>(fr.width()), static_cast<float>(fr.height()),
+                             QColor(255, 255, 255), isSel ? 0.07f : 0.03f);
+
+            if (!isSel) {
+                float ut = 1.2f * pxToCanvas;
+                DrawLineGPU(fr.topLeft(), fr.topRight(), ut, st.canvasBorder, 0.95f);
+                DrawLineGPU(fr.topRight(), fr.bottomRight(), ut, st.canvasBorder, 0.95f);
+                DrawLineGPU(fr.bottomRight(), fr.bottomLeft(), ut, st.canvasBorder, 0.95f);
+                DrawLineGPU(fr.bottomLeft(), fr.topLeft(), ut, st.canvasBorder, 0.95f);
+            }
+
+            QString labelText = QString::fromStdString(frame->name);
+            if (frame->locked) labelText += " *";
+            std::string key = "frm_" + frame->id + "_" + labelText.toStdString() + "_" + (isSel ? "s" : "u");
+            drawSpriteLabel(key, labelText, fr.center(), 108, 24,
+                            st.badgeBg, isSel ? st.selectRed : st.badgeBorder, st.badgeText, false);
+
+            if (isSel) {
+                DrawObsSelectionBoxGPU(fr, nullptr, frame->locked, false, pxToCanvas, st.selectRed, st.cropGreen);
+            }
+        }
+
+        if (selectedInput) {
+            gs_matrix_push();
+            float cxSrc = selectedInput->input.x + selectedInput->input.width * 0.5f;
+            float cySrc = selectedInput->input.y + selectedInput->input.height * 0.5f;
+            gs_matrix_translate3f(cxSrc, cySrc, 0.0f);
+            if (std::fabs(selectedInput->input.rotation) > 0.01f) {
+                gs_matrix_rotaa4f(0.0f, 0.0f, 1.0f, RAD(selectedInput->input.rotation));
+            }
+            QRectF localRect(-selectedInput->input.width * 0.5f, -selectedInput->input.height * 0.5f,
+                             selectedInput->input.width, selectedInput->input.height);
+            DrawObsSelectionBoxGPU(localRect, &selectedInput->input, selectedInput->locked, true,
+                                   pxToCanvas, st.selectRed, st.cropGreen);
+            gs_matrix_pop();
+        }
+    } else {
+        // Canvas Output overlays
+        for (auto* frame : frames) {
+            if (!frame || !frame->visible) continue;
+            bool isSel = (frame->id == st.selectedId);
+
+            QPointF cPts[4];
+            QPointF center(0, 0);
+            float minX = frame->output.corners[0].x, maxX = minX;
+            float minY = frame->output.corners[0].y, maxY = minY;
+            for (int i = 0; i < 4; ++i) {
+                cPts[i] = QPointF(frame->output.corners[i].x, frame->output.corners[i].y);
+                center += cPts[i];
+                minX = std::min(minX, frame->output.corners[i].x);
+                maxX = std::max(maxX, frame->output.corners[i].x);
+                minY = std::min(minY, frame->output.corners[i].y);
+                maxY = std::max(maxY, frame->output.corners[i].y);
+            }
+            center *= 0.25;
+
+            DrawSolidQuadGPU(cPts, QColor(255, 255, 255), isSel ? 0.05f : 0.025f);
+
+            QColor outlineCol = isSel ? st.selectRed : st.canvasBorder;
+            float outThick = (isSel ? 1.8f : 1.2f) * pxToCanvas;
+            for (int i = 0; i < 4; ++i) {
+                if (frame->locked && isSel) {
+                    DrawDashedLineGPU(cPts[i], cPts[(i + 1) % 4], outThick, 6.0f * pxToCanvas, 4.0f * pxToCanvas, outlineCol, 0.85f);
+                } else {
+                    DrawLineGPU(cPts[i], cPts[(i + 1) % 4], outThick, outlineCol, 1.0f);
+                }
+            }
+
+            if (frame->output.subdivision > 1) {
+                int sub = frame->output.subdivision;
+                int count = sub + 1;
+                if (static_cast<int>(frame->output.grid_points.size()) == count * count) {
+                    float gThick = 1.0f * pxToCanvas;
+                    float gd = 5.0f * pxToCanvas, gg = 4.0f * pxToCanvas;
+                    for (int r = 0; r < count; ++r) {
+                        for (int c = 0; c < count - 1; ++c) {
+                            QPointF p1(frame->output.grid_points[r * count + c].x, frame->output.grid_points[r * count + c].y);
+                            QPointF p2(frame->output.grid_points[r * count + c + 1].x, frame->output.grid_points[r * count + c + 1].y);
+                            DrawDashedLineGPU(p1, p2, gThick, gd, gg, st.badgeText, 0.45f);
+                        }
+                    }
+                    for (int c = 0; c < count; ++c) {
+                        for (int r = 0; r < count - 1; ++r) {
+                            QPointF p1(frame->output.grid_points[r * count + c].x, frame->output.grid_points[r * count + c].y);
+                            QPointF p2(frame->output.grid_points[(r + 1) * count + c].x, frame->output.grid_points[(r + 1) * count + c].y);
+                            DrawDashedLineGPU(p1, p2, gThick, gd, gg, st.badgeText, 0.45f);
+                        }
+                    }
+                }
+            }
+
+            QString labelText = QString::fromStdString(frame->name);
+            if (frame->locked) labelText += " *";
+            std::string key = "out_" + frame->id + "_" + labelText.toStdString() + "_" + (isSel ? "s" : "u");
+            drawSpriteLabel(key, labelText, center, 108, 24,
+                            st.badgeBg, isSel ? st.selectRed : st.badgeBorder, st.badgeText, false);
+
+            if (isSel) {
+                if (st.editMode == OutputEditMode::EditPoint) {
+                    if (!frame->locked) {
+                        if (frame->output.subdivision > 1) {
+                            int sub = frame->output.subdivision;
+                            int total = static_cast<int>(frame->output.grid_points.size());
+                            for (int idx = 0; idx < total; ++idx) {
+                                if (IsGridCornerIndex(idx, sub)) continue;
+                                QPointF gpt(frame->output.grid_points[idx].x, frame->output.grid_points[idx].y);
+                                DrawCircleGPU(gpt, 4.5f * pxToCanvas, st.badgeBg, st.badgeText, 1.2f * pxToCanvas);
+                            }
+                        }
+
+                        for (int i = 0; i < 4; ++i) {
+                            std::string pKey = "pin_" + std::to_string(i + 1);
+                            drawSpriteLabel(pKey, QString::number(i + 1), cPts[i], 18, 18,
+                                            st.pinBlue, QColor(255, 255, 255), QColor(255, 255, 255), true);
+                        }
+                    }
+                } else {
+                    QRectF bbox(minX, minY, maxX - minX, maxY - minY);
+                    DrawObsSelectionBoxGPU(bbox, nullptr, frame->locked, true, pxToCanvas, st.selectRed, st.cropGreen);
+                }
+            }
+        }
+    }
+
+    // 5. Smart Snap Guides across visible viewport area
+    if (st.snapEnabled && (!st.snapX.empty() || !st.snapY.empty())) {
+        float visMinX = -st.panX * pxToCanvas;
+        float visMaxX = visMinX + (static_cast<float>(cx) / st.dpr) * pxToCanvas;
+        float visMinY = -st.panY * pxToCanvas;
+        float visMaxY = visMinY + (static_cast<float>(cy) / st.dpr) * pxToCanvas;
+        float sThick = 1.2f * pxToCanvas;
+        float sDash = 6.0f * pxToCanvas;
+        float sGap = 4.0f * pxToCanvas;
+
+        for (float sx : st.snapX) {
+            DrawDashedLineGPU(QPointF(sx, visMinY), QPointF(sx, visMaxY), sThick, sDash, sGap, st.selectRed, 0.9f);
+        }
+        for (float sy : st.snapY) {
+            DrawDashedLineGPU(QPointF(visMinX, sy), QPointF(visMaxX, sy), sThick, sDash, sGap, st.selectRed, 0.9f);
+        }
+    }
+
+    gs_matrix_pop();
+    gs_blend_state_pop();
 }
 
 void InteractiveViewport::SetZoom(float zoom) {
     zoom_ = std::clamp(zoom, 0.05f, 10.0f);
     emit ZoomChanged(zoom_);
-    update();
+    SyncRenderState();
 }
 
 void InteractiveViewport::ZoomFit() {
     auto* canvas = DisplayModel::Instance().GetActiveCanvas();
     if (!canvas || canvas->width == 0 || canvas->height == 0) return;
 
-    float padding = 40.0f;
-    float availW = std::max(100.0f, static_cast<float>(width()) - padding * 2.0f);
-    float availH = std::max(100.0f, static_cast<float>(height()) - padding * 2.0f);
+    float padding = 32.0f;
+    float availW = std::max(50.0f, static_cast<float>(width()) - padding * 2.0f);
+    float availH = std::max(50.0f, static_cast<float>(height()) - padding * 2.0f);
 
     float scaleX = availW / static_cast<float>(canvas->width);
     float scaleY = availH / static_cast<float>(canvas->height);
-    zoom_ = std::min(scaleX, scaleY);
-    if (zoom_ <= 0.0f) zoom_ = 0.5f;
+    zoom_ = std::clamp(std::min(scaleX, scaleY), 0.05f, 10.0f);
 
-    float canvasScreenW = canvas->width * zoom_;
-    float canvasScreenH = canvas->height * zoom_;
-    pan_offset_.setX((width() - canvasScreenW) * 0.5f);
-    pan_offset_.setY((height() - canvasScreenH) * 0.5f);
+    float drawnW = static_cast<float>(canvas->width) * zoom_;
+    float drawnH = static_cast<float>(canvas->height) * zoom_;
+    pan_offset_ = QPointF((width() - drawnW) * 0.5f, (height() - drawnH) * 0.5f);
 
     emit ZoomChanged(zoom_);
-    update();
+    SyncRenderState();
 }
 
 void InteractiveViewport::SetPresetScale(const QString& preset) {
     if (preset == "fit") {
         ZoomFit();
-    } else if (preset == "50%") {
-        SetZoom(0.5f);
-    } else if (preset == "100%") {
-        SetZoom(1.0f);
-    } else if (preset == "200%") {
-        SetZoom(2.0f);
+        return;
     }
+
+    float targetZoom = 1.0f;
+    if (preset == "50%") targetZoom = 0.5f;
+    else if (preset == "100%") targetZoom = 1.0f;
+    else if (preset == "200%") targetZoom = 2.0f;
+
+    auto* canvas = DisplayModel::Instance().GetActiveCanvas();
+    if (canvas) {
+        float drawnW = static_cast<float>(canvas->width) * targetZoom;
+        float drawnH = static_cast<float>(canvas->height) * targetZoom;
+        pan_offset_ = QPointF((width() - drawnW) * 0.5f, (height() - drawnH) * 0.5f);
+    }
+    SetZoom(targetZoom);
 }
 
 void InteractiveViewport::SetHandToolActive(bool active) {
     is_hand_tool_mode_ = active;
-    if (is_hand_tool_mode_) {
-        setCursor(Qt::OpenHandCursor);
-    } else if (!is_space_down_) {
-        setCursor(Qt::ArrowCursor);
-    }
+    setCursor(active ? Qt::OpenHandCursor : Qt::ArrowCursor);
 }
 
 QPointF InteractiveViewport::CanvasToWidget(const QPointF& pt) const {
@@ -394,368 +1014,7 @@ QPointF InteractiveViewport::CanvasToWidget(const QPointF& pt) const {
 }
 
 QPointF InteractiveViewport::WidgetToCanvas(const QPointF& pt) const {
-    if (std::fabs(zoom_) < 1e-6f) return pt;
     return QPointF((pt.x() - pan_offset_.x()) / zoom_, (pt.y() - pan_offset_.y()) / zoom_);
-}
-
-QRectF InteractiveViewport::CanvasToWidget(const QRectF& r) const {
-    return QRectF(r.x() * zoom_ + pan_offset_.x(),
-                  r.y() * zoom_ + pan_offset_.y(),
-                  r.width() * zoom_,
-                  r.height() * zoom_);
-}
-
-QRectF InteractiveViewport::WidgetToCanvas(const QRectF& r) const {
-    if (std::fabs(zoom_) < 1e-6f) return r;
-    return QRectF((r.x() - pan_offset_.x()) / zoom_,
-                  (r.y() - pan_offset_.y()) / zoom_,
-                  r.width() / zoom_,
-                  r.height() / zoom_);
-}
-
-void InteractiveViewport::resizeEvent(QResizeEvent* event) {
-    QWidget::resizeEvent(event);
-    if (pan_offset_.isNull()) {
-        ZoomFit();
-    }
-}
-
-void InteractiveViewport::paintEvent(QPaintEvent*) {
-    QPainter p(this);
-    p.setRenderHint(QPainter::Antialiasing, true);
-    p.setRenderHint(QPainter::SmoothPixmapTransform, true);
-
-    // Dark workspace background matching OBS Studio
-    p.fillRect(rect(), QColor("#1D2026"));
-
-    auto* canvas = DisplayModel::Instance().GetActiveCanvas();
-    if (!canvas) {
-        p.setPen(QColor("#7F8694"));
-        p.setFont(QFont("Segoe UI", 11, QFont::Bold));
-        p.drawText(rect(), Qt::AlignCenter, "No Virtual Canvas\nClick '+' under Virtual Canvas to create one");
-        return;
-    }
-
-    // Outer canvas boundary rectangle: pure black preview with subtle neutral border (OBS-matched)
-    QRectF canvasWidgetRect = CanvasToWidget(QRectF(0, 0, canvas->width, canvas->height));
-    p.fillRect(canvasWidgetRect, QColor("#000000"));
-    p.setPen(QPen(QColor("#3A3F4B"), 1.0f));
-    p.setBrush(Qt::NoBrush);
-    p.drawRect(canvasWidgetRect);
-
-    if (canvas->sources.empty()) {
-        return;
-    }
-
-    CanvasViewTab activeTab = DisplayModel::Instance().GetActiveTab();
-    if (activeTab == CanvasViewTab::Input) {
-        DrawInputCanvas(p, canvas, canvasWidgetRect);
-    } else {
-        DrawOutputCanvas(p, canvas, canvasWidgetRect);
-    }
-
-    DrawSnapLines(p);
-}
-
-void InteractiveViewport::DrawInputCanvas(QPainter& p, VirtualCanvas* canvas, const QRectF& /*canvasWidgetRect*/) {
-    const std::string& selId = DisplayModel::Instance().GetSelectedSourceId();
-    const CanvasSource* selectedInputSrc = nullptr;
-
-    // 1. Draw Lower Zone (Input Sources with Live OBS Video Feed + Crop)
-    auto inputSources = canvas->GetInputSources();
-    for (auto* src : inputSources) {
-        if (!src || !src->visible) continue;
-        if (src->id == selId) selectedInputSrc = src;
-
-        QRectF srcRect = CanvasToWidget(QRectF(src->input.x, src->input.y, src->input.width, src->input.height));
-        int targetW = std::max(1, static_cast<int>(std::round(srcRect.width())));
-        int targetH = std::max(1, static_cast<int>(std::round(srcRect.height())));
-
-        float nativeW = 1920.0f, nativeH = 1080.0f;
-        GetSourceNativeSize(*src, *canvas, nativeW, nativeH);
-        float cropL, cropT, cropR, cropB, croppedW, croppedH;
-        ComputeClampedCrop(src->input, nativeW, nativeH, cropL, cropT, cropR, cropB, croppedW, croppedH);
-
-        int capW = std::clamp(static_cast<int>(std::round(targetW * (nativeW / croppedW))), 64, 1920);
-        int capH = std::clamp(static_cast<int>(std::round(targetH * (nativeH / croppedH))), 64, 1080);
-        QPixmap livePix = CaptureCanvasSourcePreview(*src, canvas->id, capW, capH);
-
-        p.save();
-        p.translate(srcRect.center());
-        if (std::fabs(src->input.rotation) > 0.01f) {
-            p.rotate(src->input.rotation);
-        }
-        if (src->input.flip_h || src->input.flip_v) {
-            p.scale(src->input.flip_h ? -1.0 : 1.0, src->input.flip_v ? -1.0 : 1.0);
-        }
-        p.translate(-srcRect.width() * 0.5, -srcRect.height() * 0.5);
-        p.setOpacity(src->input.opacity);
-
-        if (!livePix.isNull()) {
-            QRectF subRect = ComputeSourceSubRect(src->input, livePix, nativeW, nativeH);
-            p.drawPixmap(QRectF(0, 0, srcRect.width(), srcRect.height()), livePix, subRect);
-        } else {
-            p.fillRect(QRectF(0, 0, srcRect.width(), srcRect.height()), QColor(24, 28, 36, 200));
-            p.setPen(QColor("#7F8694"));
-            p.setFont(QFont("Segoe UI", 9));
-            p.drawText(QRectF(0, 0, srcRect.width(), srcRect.height()), Qt::AlignCenter,
-                       QString::fromStdString(src->name));
-        }
-        p.restore();
-    }
-
-    // 2. Draw Upper Zone (Frames / Slices over the Input Sources)
-    auto frames = canvas->GetFrames();
-    for (auto* frame : frames) {
-        if (!frame || !frame->visible) continue;
-
-        QRectF frameRect = CanvasToWidget(QRectF(frame->input.x, frame->input.y, frame->input.width, frame->input.height));
-        bool isSel = (frame->id == selId);
-
-        p.fillRect(frameRect, isSel ? QColor(255, 255, 255, 16) : QColor(255, 255, 255, 8));
-        if (!isSel) {
-            p.setPen(QPen(QColor("#6D7688"), 1.2f));
-            p.setBrush(Qt::NoBrush);
-            p.drawRect(frameRect);
-        }
-
-        // Subtle center label pill
-        p.setBrush(QColor(24, 27, 34, 210));
-        p.setPen(QPen(isSel ? QColor("#FF0000") : QColor("#4D5466"), 1.0f));
-        QRectF pillRect(frameRect.center().x() - 52, frameRect.center().y() - 13, 104, 26);
-        p.drawRoundedRect(pillRect, 3, 3);
-
-        p.setPen(QColor(isSel ? "#FFFFFF" : "#C8CDD6"));
-        p.setFont(QFont("Segoe UI", 9, QFont::Bold));
-        QString labelText = QString::fromStdString(frame->name);
-        if (frame->locked) labelText += " *";
-        p.drawText(pillRect, Qt::AlignCenter, labelText);
-
-        if (isSel) {
-            DrawObsSelectionBox(p, frameRect, nullptr, frame->locked, false);
-        }
-    }
-
-    // 3. Draw Selected Input Source OBS Transform Box & Handles on Top (OBS Preview parity)
-    if (selectedInputSrc) {
-        QRectF srcRect = CanvasToWidget(QRectF(
-            selectedInputSrc->input.x, selectedInputSrc->input.y,
-            selectedInputSrc->input.width, selectedInputSrc->input.height));
-        p.save();
-        p.translate(srcRect.center());
-        if (std::fabs(selectedInputSrc->input.rotation) > 0.01f) {
-            p.rotate(selectedInputSrc->input.rotation);
-        }
-        QRectF localRect(-srcRect.width() * 0.5, -srcRect.height() * 0.5, srcRect.width(), srcRect.height());
-        DrawObsSelectionBox(p, localRect, &selectedInputSrc->input, selectedInputSrc->locked, true);
-        p.restore();
-    }
-}
-
-void InteractiveViewport::DrawOutputCanvas(QPainter& p, VirtualCanvas* canvas, const QRectF& canvasWidgetRect) {
-    const std::string& selId = DisplayModel::Instance().GetSelectedSourceId();
-    OutputEditMode editMode = DisplayModel::Instance().GetEditMode();
-
-    // Capture Composite Input Video Feed to slice from
-    QPixmap inputPix = ComposeCanvasPreview(*canvas, 960, 540);
-
-    auto frames = canvas->GetFrames();
-    if (frames.empty()) {
-        if (!inputPix.isNull()) {
-            p.drawPixmap(canvasWidgetRect.toRect(), inputPix);
-        }
-        return;
-    }
-
-    for (auto* frame : frames) {
-        if (!frame || !frame->visible) continue;
-
-        bool isSel = (frame->id == selId);
-
-        QPointF cWidget[4];
-        for (int i = 0; i < 4; ++i) {
-            cWidget[i] = CanvasToWidget(QPointF(frame->output.corners[i].x, frame->output.corners[i].y));
-        }
-
-        QPolygonF poly;
-        poly << cWidget[0] << cWidget[1] << cWidget[2] << cWidget[3];
-
-        // Crop the input slice preserving exact UV alignment
-        if (!inputPix.isNull() && canvas->width > 0 && canvas->height > 0 &&
-            frame->input.width > 0.0f && frame->input.height > 0.0f) {
-            float scaleX = static_cast<float>(inputPix.width()) / static_cast<float>(canvas->width);
-            float scaleY = static_cast<float>(inputPix.height()) / static_cast<float>(canvas->height);
-            int fX = static_cast<int>(std::round(frame->input.x * scaleX));
-            int fY = static_cast<int>(std::round(frame->input.y * scaleY));
-            int fW = std::max(1, static_cast<int>(std::round(frame->input.width * scaleX)));
-            int fH = std::max(1, static_cast<int>(std::round(frame->input.height * scaleY)));
-
-            QRect frameBounds(fX, fY, fW, fH);
-            QRect validCrop = frameBounds.intersected(inputPix.rect());
-
-            if (validCrop.width() > 0 && validCrop.height() > 0) {
-                QPixmap slicePix(fW, fH);
-                slicePix.fill(Qt::transparent);
-                {
-                    QPainter sp(&slicePix);
-                    sp.drawPixmap(validCrop.x() - fX, validCrop.y() - fY, inputPix,
-                                  validCrop.x(), validCrop.y(), validCrop.width(), validCrop.height());
-                }
-
-                int sub = std::max(1, frame->output.subdivision);
-                int count = sub + 1;
-                if (sub > 1 && static_cast<int>(frame->output.grid_points.size()) == count * count) {
-                    for (int r = 0; r < sub; ++r) {
-                        double y0 = (r * slicePix.height()) / static_cast<double>(sub);
-                        double y1 = ((r + 1) * slicePix.height()) / static_cast<double>(sub);
-                        for (int c = 0; c < sub; ++c) {
-                            double x0 = (c * slicePix.width()) / static_cast<double>(sub);
-                            double x1 = ((c + 1) * slicePix.width()) / static_cast<double>(sub);
-                            QRectF srcCellRect(x0, y0, std::max(1.0, x1 - x0), std::max(1.0, y1 - y0));
-
-                            QPolygonF srcCellPoly;
-                            srcCellPoly << QPointF(0, 0)
-                                        << QPointF(srcCellRect.width(), 0)
-                                        << QPointF(srcCellRect.width(), srcCellRect.height())
-                                        << QPointF(0, srcCellRect.height());
-
-                            QPolygonF dstCellPoly;
-                            dstCellPoly << CanvasToWidget(QPointF(frame->output.grid_points[r * count + c].x, frame->output.grid_points[r * count + c].y))
-                                        << CanvasToWidget(QPointF(frame->output.grid_points[r * count + c + 1].x, frame->output.grid_points[r * count + c + 1].y))
-                                        << CanvasToWidget(QPointF(frame->output.grid_points[(r + 1) * count + c + 1].x, frame->output.grid_points[(r + 1) * count + c + 1].y))
-                                        << CanvasToWidget(QPointF(frame->output.grid_points[(r + 1) * count + c].x, frame->output.grid_points[(r + 1) * count + c].y));
-
-                            QTransform cellXform;
-                            if (QTransform::quadToQuad(srcCellPoly, dstCellPoly, cellXform)) {
-                                p.save();
-                                QPainterPath clipPath;
-                                clipPath.addPolygon(dstCellPoly);
-                                p.setClipPath(clipPath);
-                                p.setTransform(cellXform, true);
-                                p.setOpacity(frame->input.opacity);
-                                p.drawPixmap(QRectF(0, 0, srcCellRect.width(), srcCellRect.height()), slicePix, srcCellRect);
-                                p.restore();
-                            }
-                        }
-                    }
-                } else {
-                    QPolygonF srcPoly;
-                    srcPoly << QPointF(0, 0)
-                            << QPointF(slicePix.width(), 0)
-                            << QPointF(slicePix.width(), slicePix.height())
-                            << QPointF(0, slicePix.height());
-
-                    QPolygonF dstPoly;
-                    dstPoly << cWidget[0] << cWidget[1] << cWidget[2] << cWidget[3];
-
-                    QTransform warpTransform;
-                    if (QTransform::quadToQuad(srcPoly, dstPoly, warpTransform)) {
-                        p.save();
-                        QPainterPath clipPath;
-                        clipPath.addPolygon(poly);
-                        p.setClipPath(clipPath);
-                        p.setTransform(warpTransform, true);
-                        p.setOpacity(frame->input.opacity);
-                        p.drawPixmap(0, 0, slicePix.width(), slicePix.height(), slicePix);
-                        p.restore();
-                    }
-                }
-            }
-        }
-
-        // Draw quad outline (neutral when unselected, OBS red/blue when selected)
-        QColor quadOutline = isSel ? (frame->locked ? QColor("#8F4043") : QColor("#E5252A")) : QColor("#6D7688");
-        p.setBrush(isSel ? QColor(255, 255, 255, 14) : QColor(255, 255, 255, 8));
-        p.setPen(QPen(quadOutline, isSel ? 1.8f : 1.2f, frame->locked ? Qt::DashLine : Qt::SolidLine));
-        p.drawPolygon(poly);
-
-        // Center Pill Badge
-        QPointF center = (cWidget[0] + cWidget[1] + cWidget[2] + cWidget[3]) * 0.25f;
-        p.setBrush(QColor(24, 27, 34, 210));
-        p.setPen(QPen(isSel ? quadOutline : QColor("#4D5466"), 1.0f));
-        QRectF pillRect(center.x() - 52, center.y() - 13, 104, 26);
-        p.drawRoundedRect(pillRect, 3, 3);
-
-        p.setPen(QColor(isSel ? "#FFFFFF" : "#C8CDD6"));
-        p.setFont(QFont("Segoe UI", 9, QFont::Bold));
-        QString labelText = QString::fromStdString(frame->name);
-        if (frame->locked) labelText += " *";
-        p.drawText(pillRect, Qt::AlignCenter, labelText);
-
-        // Interior subdivision mesh lines
-        if (frame->output.subdivision > 1) {
-            int sub = frame->output.subdivision;
-            int count = sub + 1;
-            p.setPen(QPen(QColor(230, 232, 236, 110), 1.0f, Qt::DashLine));
-
-            if (static_cast<int>(frame->output.grid_points.size()) == count * count) {
-                for (int r = 0; r < count; ++r) {
-                    for (int c = 0; c < count - 1; ++c) {
-                        QPointF p1 = CanvasToWidget(QPointF(frame->output.grid_points[r * count + c].x, frame->output.grid_points[r * count + c].y));
-                        QPointF p2 = CanvasToWidget(QPointF(frame->output.grid_points[r * count + (c + 1)].x, frame->output.grid_points[r * count + (c + 1)].y));
-                        p.drawLine(p1, p2);
-                    }
-                }
-                for (int c = 0; c < count; ++c) {
-                    for (int r = 0; r < count - 1; ++r) {
-                        QPointF p1 = CanvasToWidget(QPointF(frame->output.grid_points[r * count + c].x, frame->output.grid_points[r * count + c].y));
-                        QPointF p2 = CanvasToWidget(QPointF(frame->output.grid_points[(r + 1) * count + c].x, frame->output.grid_points[(r + 1) * count + c].y));
-                        p.drawLine(p1, p2);
-                    }
-                }
-            }
-        }
-
-        // Draw Handles if selected
-        if (isSel) {
-            if (editMode == OutputEditMode::EditPoint) {
-                if (!frame->locked) {
-                    // Draw interior / edge mesh control points when subdivision > 1
-                    if (frame->output.subdivision > 1) {
-                        int sub = frame->output.subdivision;
-                        int total = static_cast<int>(frame->output.grid_points.size());
-                        for (int idx = 0; idx < total; ++idx) {
-                            if (IsGridCornerIndex(idx, sub)) continue;
-                            QPointF gpt = CanvasToWidget(QPointF(frame->output.grid_points[idx].x, frame->output.grid_points[idx].y));
-                            p.setBrush(QColor("#3A3F4B"));
-                            p.setPen(QPen(QColor("#E6E8EC"), 1.2f));
-                            p.drawEllipse(gpt, 4.5, 4.5);
-                        }
-                    }
-
-                    // 4 Corner Control Handles (OBS Blue pins)
-                    float radius = 7.0f;
-                    for (int i = 0; i < 4; ++i) {
-                        p.setBrush(QColor("#2B5CD6"));
-                        p.setPen(QPen(QColor("#FFFFFF"), 1.5f));
-                        p.drawEllipse(cWidget[i], radius, radius);
-
-                        p.setPen(QColor("#FFFFFF"));
-                        p.setFont(QFont("Segoe UI", 7, QFont::Bold));
-                        p.drawText(QRectF(cWidget[i].x() - 10, cWidget[i].y() - 10, 20, 20), Qt::AlignCenter, QString::number(i + 1));
-                    }
-                }
-            } else {
-                // Transform Mode: OBS Red Bounding Box + 8 Handles + Top Rotate Stalk
-                QRectF bbox = poly.boundingRect();
-                DrawObsSelectionBox(p, bbox, nullptr, frame->locked, true);
-            }
-        }
-    }
-}
-
-void InteractiveViewport::DrawSnapLines(QPainter& p) {
-    if (!DisplayModel::Instance().IsSnappingEnabled()) return;
-
-    p.setPen(QPen(QColor(255, 60, 60, 210), 1.0f, Qt::DashLine));
-    for (float x : active_snap_x_) {
-        float screenX = x * zoom_ + pan_offset_.x();
-        p.drawLine(QPointF(screenX, 0), QPointF(screenX, height()));
-    }
-    for (float y : active_snap_y_) {
-        float screenY = y * zoom_ + pan_offset_.y();
-        p.drawLine(QPointF(0, screenY), QPointF(width(), screenY));
-    }
 }
 
 InteractiveViewport::HandleType InteractiveViewport::HitTestHandles(
@@ -801,8 +1060,8 @@ int InteractiveViewport::HitTestCorners(const Point2D corners[4], const QPointF&
     float r2 = r * r;
 
     for (int i = 0; i < 4; ++i) {
-        float dx = corners[i].x - canvasPos.x();
-        float dy = corners[i].y - canvasPos.y();
+        float dx = corners[i].x - static_cast<float>(canvasPos.x());
+        float dy = corners[i].y - static_cast<float>(canvasPos.y());
         if (dx * dx + dy * dy <= r2) {
             return i;
         }
@@ -817,8 +1076,8 @@ int InteractiveViewport::HitTestGridPoints(
     float r2 = r * r;
     for (int i = 0; i < static_cast<int>(pts.size()); ++i) {
         if (IsGridCornerIndex(i, subdivision)) continue;
-        float dx = pts[i].x - canvasPos.x();
-        float dy = pts[i].y - canvasPos.y();
+        float dx = pts[i].x - static_cast<float>(canvasPos.x());
+        float dy = pts[i].y - static_cast<float>(canvasPos.y());
         if (dx * dx + dy * dy <= r2) {
             return i;
         }
@@ -842,7 +1101,7 @@ void InteractiveViewport::keyPressEvent(QKeyEvent* event) {
         active_snap_x_.clear();
         active_snap_y_.clear();
         setCursor((is_space_down_ || is_hand_tool_mode_) ? Qt::OpenHandCursor : Qt::ArrowCursor);
-        update();
+        SyncRenderState();
         event->accept();
         return;
     }
@@ -957,7 +1216,6 @@ void InteractiveViewport::mousePressEvent(QMouseEvent* event) {
     active_snap_y_.clear();
     drag_undo_pushed_ = false;
 
-    // Hand tool / Space + Left Click / Middle Click: PAN CANVAS (Alt is reserved for OBS Crop)
     if (is_space_down_ || is_hand_tool_mode_ || event->button() == Qt::MiddleButton) {
         drag_mode_ = DragMode::Pan;
         setCursor(Qt::ClosedHandCursor);
@@ -995,7 +1253,6 @@ void InteractiveViewport::mousePressEvent(QMouseEvent* event) {
             }
         }
 
-        // Hit test frames top-to-bottom (reverse draw order)
         auto frames = canvas->GetFrames();
         for (auto it = frames.rbegin(); it != frames.rend(); ++it) {
             auto* f = *it;
@@ -1011,7 +1268,6 @@ void InteractiveViewport::mousePressEvent(QMouseEvent* event) {
             }
         }
 
-        // Hit test input sources top-to-bottom (reverse draw order, rotation-aware)
         auto inputs = canvas->GetInputSources();
         for (auto it = inputs.rbegin(); it != inputs.rend(); ++it) {
             auto* in = *it;
@@ -1029,7 +1285,6 @@ void InteractiveViewport::mousePressEvent(QMouseEvent* event) {
             }
         }
     } else {
-        // Canvas Output
         if (selSrc && IsFrameType(selSrc->type) && selSrc->visible && !selSrc->locked) {
             OutputEditMode mode = DisplayModel::Instance().GetEditMode();
             QPolygonF poly;
@@ -1060,7 +1315,6 @@ void InteractiveViewport::mousePressEvent(QMouseEvent* event) {
                     return;
                 }
             } else {
-                // Transform Mode
                 QRectF bbox = poly.boundingRect();
                 HandleType ht = HitTestHandles(bbox, drag_start_canvas_, 12.0f, true);
                 if (ht != HandleType::None) {
@@ -1083,7 +1337,6 @@ void InteractiveViewport::mousePressEvent(QMouseEvent* event) {
             }
         }
 
-        // Select and optionally drag other frames top-to-bottom
         auto frames = canvas->GetFrames();
         for (auto it = frames.rbegin(); it != frames.rend(); ++it) {
             auto* f = *it;
@@ -1109,7 +1362,7 @@ void InteractiveViewport::mouseMoveEvent(QMouseEvent* event) {
     if (drag_mode_ == DragMode::Pan) {
         pan_offset_ += (currentWidget - drag_start_widget_);
         drag_start_widget_ = currentWidget;
-        update();
+        SyncRenderState();
         return;
     }
 
@@ -1256,7 +1509,7 @@ void InteractiveViewport::mouseMoveEvent(QMouseEvent* event) {
             updated.UpdateDerivedTransform();
             DisplayModel::Instance().UpdateSourceOutput(canvas->id, selSrc->id, updated);
         }
-        update();
+        SyncRenderState();
     } else if (drag_mode_ == DragMode::ResizeHandle) {
         bool shiftDown = (event->modifiers() & Qt::ShiftModifier);
         bool altDown = (event->modifiers() & Qt::AltModifier);
@@ -1273,7 +1526,7 @@ void InteractiveViewport::mouseMoveEvent(QMouseEvent* event) {
                 InputTransform updated = orig_input_;
                 updated.rotation = newRot;
                 DisplayModel::Instance().UpdateSourceInput(canvas->id, selSrc->id, updated);
-                update();
+                SyncRenderState();
                 return;
             }
 
@@ -1288,7 +1541,6 @@ void InteractiveViewport::mouseMoveEvent(QMouseEvent* event) {
             float dTop = hasT ? static_cast<float>(ld.y()) : 0.0f;
             float dBottom = hasB ? static_cast<float>(ld.y()) : 0.0f;
 
-            // Snap axis-aligned moving edges when unrotated
             if (snapActive && std::fabs(orig_input_.rotation) < 0.01f) {
                 float lineX = 0.0f, lineY = 0.0f, ds = 0.0f;
                 if (hasL && FindBestSnapDelta({orig_input_.x + dLeft}, snapTargets.x, snapThresh, ds, lineX)) {
@@ -1312,7 +1564,6 @@ void InteractiveViewport::mouseMoveEvent(QMouseEvent* event) {
             float origH = std::max(1.0f, orig_input_.height);
 
             if (altDown && !IsFrameType(selSrc->type)) {
-                // OBS-style Alt + Drag Crop (anchored on opposite edge, preserving scale)
                 float nativeW = 1920.0f, nativeH = 1080.0f;
                 GetSourceNativeSize(*selSrc, *canvas, nativeW, nativeH);
                 float cropL, cropT, cropR, cropB, origCroppedW, origCroppedH;
@@ -1351,7 +1602,6 @@ void InteractiveViewport::mouseMoveEvent(QMouseEvent* event) {
                 updated.crop_right = cropR;
                 updated.crop_bottom = cropB;
             } else if (IsCornerHandle(static_cast<int>(active_handle_)) && !shiftDown) {
-                // Default OBS corner drag preserves aspect ratio; Shift unlocks stretch
                 float rawW = origW + dRight - dLeft;
                 float rawH = origH + dBottom - dTop;
                 float sx = rawW / origW;
@@ -1364,7 +1614,6 @@ void InteractiveViewport::mouseMoveEvent(QMouseEvent* event) {
                 if (hasL) dLeft = origW - newW; else dRight = newW - origW;
                 if (hasT) dTop = origH - newH; else dBottom = newH - origH;
             } else {
-                // Free stretch (Shift + corner, or edge handles T/B/L/R)
                 if (hasL) dLeft = std::min(dLeft, origW - 10.0f);
                 if (hasR) dRight = std::max(dRight, -(origW - 10.0f));
                 if (hasT) dTop = std::min(dTop, origH - 10.0f);
@@ -1383,9 +1632,8 @@ void InteractiveViewport::mouseMoveEvent(QMouseEvent* event) {
             updated.height = finalH;
 
             DisplayModel::Instance().UpdateSourceInput(canvas->id, selSrc->id, updated);
-            update();
+            SyncRenderState();
         } else {
-            // Output Transform Mode
             if (active_handle_ == HandleType::Rotate) {
                 float curAngle = static_cast<float>(std::atan2(
                     currentCanvas.y() - drag_rotate_center_.y(),
@@ -1413,7 +1661,7 @@ void InteractiveViewport::mouseMoveEvent(QMouseEvent* event) {
                 updated.rotation = orig_output_.rotation + angleDelta;
                 updated.UpdateDerivedTransform();
                 DisplayModel::Instance().UpdateSourceOutput(canvas->id, selSrc->id, updated);
-                update();
+                SyncRenderState();
                 return;
             }
 
@@ -1484,7 +1732,7 @@ void InteractiveViewport::mouseMoveEvent(QMouseEvent* event) {
             }
             updated.UpdateDerivedTransform();
             DisplayModel::Instance().UpdateSourceOutput(canvas->id, selSrc->id, updated);
-            update();
+            SyncRenderState();
         }
     } else if (drag_mode_ == DragMode::MoveCornerPin) {
         if (active_pin_index_ >= 0 && active_pin_index_ < 4) {
@@ -1509,7 +1757,7 @@ void InteractiveViewport::mouseMoveEvent(QMouseEvent* event) {
             updated.UpdateDerivedTransform();
             updated.RebuildGridPoints();
             DisplayModel::Instance().UpdateSourceOutput(canvas->id, selSrc->id, updated);
-            update();
+            SyncRenderState();
         }
     } else if (drag_mode_ == DragMode::MoveGridPoint) {
         if (active_grid_index_ >= 0 && active_grid_index_ < static_cast<int>(orig_output_.grid_points.size())) {
@@ -1532,7 +1780,7 @@ void InteractiveViewport::mouseMoveEvent(QMouseEvent* event) {
             updated.grid_points[active_grid_index_].x = nx;
             updated.grid_points[active_grid_index_].y = ny;
             DisplayModel::Instance().UpdateSourceOutput(canvas->id, selSrc->id, updated);
-            update();
+            SyncRenderState();
         }
     }
 }
@@ -1546,7 +1794,7 @@ void InteractiveViewport::mouseReleaseEvent(QMouseEvent*) {
     active_snap_x_.clear();
     active_snap_y_.clear();
     setCursor((is_space_down_ || is_hand_tool_mode_) ? Qt::OpenHandCursor : Qt::ArrowCursor);
-    update();
+    SyncRenderState();
 }
 
 void InteractiveViewport::contextMenuEvent(QContextMenuEvent* event) {
@@ -1556,7 +1804,6 @@ void InteractiveViewport::contextMenuEvent(QContextMenuEvent* event) {
     QPointF canvasPt = WidgetToCanvas(QPointF(event->pos()));
     CanvasViewTab activeTab = DisplayModel::Instance().GetActiveTab();
 
-    // Auto-select item under right-click cursor if hit
     if (activeTab == CanvasViewTab::Input) {
         bool selectedUnderCursor = false;
         auto frames = canvas->GetFrames();
@@ -1597,7 +1844,6 @@ void InteractiveViewport::contextMenuEvent(QContextMenuEvent* event) {
 
     auto* selSrc = DisplayModel::Instance().GetSelectedSource();
     QMenu menu(this);
-    menu.setStyleSheet(kMenuStylesheet);
 
     if (selSrc) {
         std::string cid = canvas->id;
@@ -1605,7 +1851,6 @@ void InteractiveViewport::contextMenuEvent(QContextMenuEvent* event) {
         bool editable = !selSrc->locked;
 
         auto* transformMenu = menu.addMenu("Transform");
-        transformMenu->setStyleSheet(kMenuStylesheet);
         QAction* actReset = transformMenu->addAction("Reset Transform (Ctrl+R)", [cid, sid]() {
             DisplayModel::Instance().ResetSourceTransform(cid, sid);
         });
@@ -1666,7 +1911,6 @@ void InteractiveViewport::contextMenuEvent(QContextMenuEvent* event) {
         }
 
         auto* orderMenu = menu.addMenu("Order");
-        orderMenu->setStyleSheet(kMenuStylesheet);
         orderMenu->addAction("Move Up", [cid, sid]() { DisplayModel::Instance().MoveSource(cid, sid, -1); });
         orderMenu->addAction("Move Down", [cid, sid]() { DisplayModel::Instance().MoveSource(cid, sid, 1); });
 
@@ -1713,7 +1957,7 @@ void InteractiveViewport::wheelEvent(QWheelEvent* event) {
 
     QPointF canvasPosAfter = WidgetToCanvas(mousePos);
     pan_offset_ += (canvasPosAfter - canvasPosBefore) * zoom_;
-    update();
+    SyncRenderState();
 }
 
 } // namespace AeriaDisplay

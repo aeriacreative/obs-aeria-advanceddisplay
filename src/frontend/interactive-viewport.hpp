@@ -2,7 +2,13 @@
 
 #include <QWidget>
 #include <QPointF>
-#include <QTimer>
+#include <QColor>
+#include <QPixmap>
+#include <mutex>
+#include <string>
+#include <unordered_map>
+#include <vector>
+#include <obs.h>
 #include "core/display-types.hpp"
 
 namespace AeriaDisplay {
@@ -12,7 +18,9 @@ class InteractiveViewport : public QWidget {
 
 public:
     explicit InteractiveViewport(QWidget* parent = nullptr);
-    ~InteractiveViewport() override = default;
+    ~InteractiveViewport() override;
+
+    QPaintEngine* paintEngine() const override { return nullptr; }
 
     void SetZoom(float zoom);
     float GetZoom() const { return zoom_; }
@@ -22,12 +30,21 @@ public:
     void SetHandToolActive(bool active);
     bool IsHandToolActive() const { return is_hand_tool_mode_; }
 
+    void RefreshTheme();
+    void ShutdownDisplay();
+
 signals:
     void ZoomChanged(float zoom);
 
 protected:
+    void showEvent(QShowEvent* event) override;
+    void hideEvent(QHideEvent* event) override;
     void paintEvent(QPaintEvent* event) override;
+    void moveEvent(QMoveEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
+    void changeEvent(QEvent* event) override;
+    bool nativeEvent(const QByteArray& eventType, void* message, qintptr* result) override;
+
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
@@ -51,20 +68,62 @@ private:
         TL, T, TR, R, BR, B, BL, L, Rotate
     };
 
-    // Coordinate conversions
+    struct RenderState {
+        float zoom = 1.0f;
+        float panX = 0.0f;
+        float panY = 0.0f;
+        float dpr = 1.0f;
+        std::string selectedId;
+        CanvasViewTab activeTab = CanvasViewTab::Input;
+        OutputEditMode editMode = OutputEditMode::EditPoint;
+        bool snapEnabled = true;
+        std::vector<float> snapX;
+        std::vector<float> snapY;
+        QColor workspaceBg = QColor(29, 32, 38);
+        QColor canvasBorder = QColor(80, 86, 98);
+        QColor selectRed = QColor(255, 0, 0);
+        QColor cropGreen = QColor(0, 224, 64);
+        QColor pinBlue = QColor(43, 92, 214);
+        QColor badgeBg = QColor(24, 27, 34, 215);
+        QColor badgeBorder = QColor(77, 84, 102);
+        QColor badgeText = QColor(230, 232, 236);
+    };
+
+    struct CachedLabelTex {
+        gs_texture_t* tex = nullptr;
+        uint32_t w = 0;
+        uint32_t h = 0;
+    };
+
+    QSize GetPixelSize() const;
+    void CreateDisplay();
+    void SyncRenderState();
+    void DestroyLabelTexturesLocked();
+
+    static void DrawCallback(void* param, uint32_t cx, uint32_t cy);
+    void RenderOnGraphicsThread(uint32_t cx, uint32_t cy);
+    CachedLabelTex& GetOrCreateLabelTexture(const std::string& key,
+                                            const QString& text,
+                                            int logicalW,
+                                            int logicalH,
+                                            float dpr,
+                                            const QColor& bg,
+                                            const QColor& border,
+                                            const QColor& fg,
+                                            bool circle = false);
+
+    // Coordinate conversions (logical widget pixels <-> canvas pixels)
     QPointF CanvasToWidget(const QPointF& pt) const;
     QPointF WidgetToCanvas(const QPointF& pt) const;
-    QRectF CanvasToWidget(const QRectF& r) const;
-    QRectF WidgetToCanvas(const QRectF& r) const;
-
-    void DrawInputCanvas(QPainter& p, VirtualCanvas* canvas, const QRectF& canvasWidgetRect);
-    void DrawOutputCanvas(QPainter& p, VirtualCanvas* canvas, const QRectF& canvasWidgetRect);
-    void DrawSnapLines(QPainter& p);
 
     HandleType HitTestHandles(const QRectF& rect, const QPointF& canvasPos, float handleSize, bool allowRotate = false) const;
     HandleType HitTestInputHandles(const InputTransform& t, const QPointF& canvasPos, float handleSize, bool allowRotate) const;
     int HitTestCorners(const Point2D corners[4], const QPointF& canvasPos, float handleRadius) const;
     int HitTestGridPoints(const std::vector<Point2D>& pts, int subdivision, const QPointF& canvasPos, float handleRadius) const;
+
+    obs_display_t* display_ = nullptr;
+    bool destroying_ = false;
+    bool window_signals_connected_ = false;
 
     float zoom_ = 1.0f;
     QPointF pan_offset_ = QPointF(0, 0);
@@ -88,7 +147,10 @@ private:
     std::vector<float> active_snap_x_;
     std::vector<float> active_snap_y_;
 
-    QTimer* refresh_timer_ = nullptr;
+    mutable std::mutex render_state_mutex_;
+    RenderState render_state_;
+    bool invalidate_label_cache_ = false;
+    std::unordered_map<std::string, CachedLabelTex> label_textures_;
 };
 
 } // namespace AeriaDisplay

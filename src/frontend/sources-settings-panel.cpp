@@ -24,12 +24,14 @@ void SourcesSettingsPanel::SetupUI() {
     mainLayout->setContentsMargins(6, 6, 6, 6);
     mainLayout->setSpacing(6);
 
-    titleLabel_ = new QLabel("Sources Settings", this);
-    titleLabel_->setStyleSheet(kPanelTitleStylesheet);
+    titleLabel_ = CreateSectionTitleLabel("Sources Settings", this);
     mainLayout->addWidget(titleLabel_);
 
     subTitleLabel_ = new QLabel("Settings for FRAME 1", this);
-    subTitleLabel_->setStyleSheet("font-family: 'Segoe UI', sans-serif; font-size: 10px; color: #9BA1AD; padding: 0 4px;");
+    subTitleLabel_->setEnabled(false);
+    QFont subF = subTitleLabel_->font();
+    subF.setPointSize(9);
+    subTitleLabel_->setFont(subF);
     mainLayout->addWidget(subTitleLabel_);
 
     stackWidget_ = new QStackedWidget(this);
@@ -43,7 +45,6 @@ static QDoubleSpinBox* CreateCoordSpinBox(QWidget* parent, double minVal = -1000
     sp->setRange(minVal, maxVal);
     sp->setDecimals(2);
     sp->setSingleStep(1.0);
-    sp->setStyleSheet(kSpinBoxStylesheet);
     return sp;
 }
 
@@ -55,7 +56,6 @@ void SourcesSettingsPanel::SetupInputPage() {
 
     auto addRow = [&](int row, const QString& label, QDoubleSpinBox*& sp, double minVal = -10000.0) {
         auto* lbl = new QLabel(label, inputPage_);
-        lbl->setStyleSheet("color: #D8DCE2; font-family: 'Segoe UI', sans-serif; font-size: 10px;");
         grid->addWidget(lbl, row, 0);
         sp = CreateCoordSpinBox(inputPage_, minVal);
         connect(sp, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, &SourcesSettingsPanel::OnInputValuesChanged);
@@ -76,7 +76,6 @@ void SourcesSettingsPanel::SetupInputPage() {
 
     // Flip Buttons
     auto* lblFlip = new QLabel("Flip:", inputPage_);
-    lblFlip->setStyleSheet("color: #D8DCE2; font-family: 'Segoe UI', sans-serif; font-size: 10px;");
     grid->addWidget(lblFlip, 9, 0);
 
     auto* flipBox = new QWidget(inputPage_);
@@ -87,14 +86,12 @@ void SourcesSettingsPanel::SetupInputPage() {
     btnFlipH_ = new QPushButton("⇋ H", flipBox);
     btnFlipH_->setCheckable(true);
     btnFlipH_->setCursor(Qt::PointingHandCursor);
-    btnFlipH_->setStyleSheet(kToggleButtonStylesheet);
     connect(btnFlipH_, &QPushButton::toggled, this, &SourcesSettingsPanel::OnInputValuesChanged);
     flipLayout->addWidget(btnFlipH_);
 
     btnFlipV_ = new QPushButton("⇅ V", flipBox);
     btnFlipV_->setCheckable(true);
     btnFlipV_->setCursor(Qt::PointingHandCursor);
-    btnFlipV_->setStyleSheet(kToggleButtonStylesheet);
     connect(btnFlipV_, &QPushButton::toggled, this, &SourcesSettingsPanel::OnInputValuesChanged);
     flipLayout->addWidget(btnFlipV_);
 
@@ -119,7 +116,6 @@ void SourcesSettingsPanel::SetupOutputPage() {
     btnModeEditPoint_ = new QPushButton("Edit point", modeBox);
     btnModeEditPoint_->setCheckable(true);
     btnModeEditPoint_->setCursor(Qt::PointingHandCursor);
-    btnModeEditPoint_->setStyleSheet(kToggleButtonStylesheet);
     connect(btnModeEditPoint_, &QPushButton::clicked, this, [this]() {
         DisplayModel::Instance().SetEditMode(OutputEditMode::EditPoint);
     });
@@ -128,7 +124,6 @@ void SourcesSettingsPanel::SetupOutputPage() {
     btnModeTransform_ = new QPushButton("Transform", modeBox);
     btnModeTransform_->setCheckable(true);
     btnModeTransform_->setCursor(Qt::PointingHandCursor);
-    btnModeTransform_->setStyleSheet(kToggleButtonStylesheet);
     connect(btnModeTransform_, &QPushButton::clicked, this, [this]() {
         DisplayModel::Instance().SetEditMode(OutputEditMode::Transform);
     });
@@ -140,11 +135,9 @@ void SourcesSettingsPanel::SetupOutputPage() {
     auto* subGridLayout = new QHBoxLayout(subGridBox);
     subGridLayout->setContentsMargins(0, 0, 0, 0);
     auto* lblSub = new QLabel("Subdivision:", subGridBox);
-    lblSub->setStyleSheet("color: #D8DCE2; font-family: 'Segoe UI', sans-serif; font-size: 10px;");
     subGridLayout->addWidget(lblSub);
 
     comboSubdivision_ = new QComboBox(subGridBox);
-    comboSubdivision_->setStyleSheet(kComboBoxStylesheet);
     comboSubdivision_->addItem("1x1 (4 corners)", 1);
     comboSubdivision_->addItem("2x2 (9 points)", 2);
     comboSubdivision_->addItem("3x3 (16 points)", 3);
@@ -161,7 +154,9 @@ void SourcesSettingsPanel::SetupOutputPage() {
 
     auto addCornerRow = [&](int row, const QString& label, QDoubleSpinBox*& spX, QDoubleSpinBox*& spY) {
         auto* lbl = new QLabel(label, cornersBox);
-        lbl->setStyleSheet("color: #9BA1AD; font-family: 'Segoe UI', sans-serif; font-size: 9px; font-weight: bold;");
+        QFont cf = lbl->font();
+        cf.setBold(true);
+        lbl->setFont(cf);
         cornersGrid->addWidget(lbl, row, 0);
         spX = CreateCoordSpinBox(cornersBox);
         spY = CreateCoordSpinBox(cornersBox);
@@ -180,7 +175,6 @@ void SourcesSettingsPanel::SetupOutputPage() {
     // Reset Perspective Button
     btnResetWarp_ = new QPushButton("Reset Perspective", outputPage_);
     btnResetWarp_->setCursor(Qt::PointingHandCursor);
-    btnResetWarp_->setStyleSheet(kButtonStylesheet);
     connect(btnResetWarp_, &QPushButton::clicked, this, &SourcesSettingsPanel::OnResetPerspective);
     layout->addWidget(btnResetWarp_);
 
@@ -191,7 +185,6 @@ void SourcesSettingsPanel::SetupOutputPage() {
 
     auto addTrRow = [&](int row, const QString& label, QDoubleSpinBox*& sp) {
         auto* lbl = new QLabel(label, outputPage_);
-        lbl->setStyleSheet("color: #D8DCE2; font-family: 'Segoe UI', sans-serif; font-size: 10px;");
         trGrid->addWidget(lbl, row, 0);
         sp = CreateCoordSpinBox(outputPage_);
         connect(sp, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, &SourcesSettingsPanel::OnOutputTransformChanged);

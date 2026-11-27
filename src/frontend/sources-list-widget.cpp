@@ -41,18 +41,24 @@ QWidget* CreateSourceRowWidget(QListWidget* parentList,
     auto* badge = new QLabel(SourceTypeBadgeText(src.type), row);
     badge->setFixedWidth(28);
     badge->setAlignment(Qt::AlignCenter);
-    badge->setStyleSheet(QString(
-        "background: #303542; color: %1; border-radius: 2px; font-size: 9px; font-weight: bold; padding: 1px 2px;"
-    ).arg(src.visible ? "#B8BEC9" : "#6D7482"));
+    badge->setFrameShape(QFrame::StyledPanel);
+    badge->setStyleSheet("background: transparent;");
+    badge->setEnabled(src.visible);
+    QFont badgeFont = badge->font();
+    badgeFont.setPointSize(7);
+    badgeFont.setBold(true);
+    badge->setFont(badgeFont);
     layout->addWidget(badge);
 
     auto* nameLabel = new QLabel(displayText, row);
     nameLabel->setMinimumWidth(20);
     nameLabel->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     nameLabel->setToolTip(displayText);
-    nameLabel->setStyleSheet(QString(
-        "background: transparent; color: %1; font-size: 11px; %2"
-    ).arg(src.visible ? "#E6E8EC" : "#737A87", isFrame ? "font-weight: bold;" : ""));
+    nameLabel->setStyleSheet("background: transparent;");
+    nameLabel->setEnabled(src.visible);
+    QFont nameFont = nameLabel->font();
+    if (isFrame) nameFont.setBold(true);
+    nameLabel->setFont(nameFont);
     layout->addWidget(nameLabel, 1);
 
     auto* btnEye = new MiniIconButton(
@@ -125,25 +131,11 @@ void SourcesListWidget::SetupUI() {
     mainLayout->setSpacing(4);
 
     // Title Header
-    titleLabel_ = new QLabel("Canvas Sources", this);
-    titleLabel_->setStyleSheet(kPanelTitleStylesheet);
+    titleLabel_ = CreateSectionTitleLabel("Canvas Sources", this);
     mainLayout->addWidget(titleLabel_);
 
-    const QString kRowListStyle =
-        "QListWidget { background: #23262E; color: #E6E8EC; border: 1px solid #3A3F4B; border-radius: 3px; font-family: 'Segoe UI', sans-serif; font-size: 11px; padding: 2px; outline: 0; }"
-        "QListWidget::item { padding: 0px 2px; border-radius: 2px; margin-bottom: 1px; }"
-        "QListWidget::item:hover { background: #2F3440; }"
-        "QListWidget::item:selected { background: #2B5CD6; color: #FFFFFF; }";
-
-    const QString kLowerListStyle =
-        "QListWidget { background: #1F222A; color: #E6E8EC; border: 1px solid #3A3F4B; border-radius: 3px; font-family: 'Segoe UI', sans-serif; font-size: 11px; padding: 2px; outline: 0; }"
-        "QListWidget::item { padding: 0px 2px; border-radius: 2px; margin-bottom: 1px; }"
-        "QListWidget::item:hover { background: #2F3440; }"
-        "QListWidget::item:selected { background: #2B5CD6; color: #FFFFFF; }";
-
-    // Upper Zone: FRAMES
+    // Upper Zone: FRAMES (inherits active OBS theme)
     framesList_ = new QListWidget(this);
-    framesList_->setStyleSheet(kRowListStyle);
     framesList_->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(framesList_, &QListWidget::itemSelectionChanged, this, [this]() {
         if (updating_) return;
@@ -159,9 +151,8 @@ void SourcesListWidget::SetupUI() {
     connect(framesList_, &QListWidget::itemDoubleClicked, this, &SourcesListWidget::OnItemDoubleClicked);
     connect(framesList_, &QListWidget::customContextMenuRequested, this, &SourcesListWidget::OnFramesContextMenu);
 
-    // Lower Zone: INPUT SOURCES
+    // Lower Zone: INPUT SOURCES (inherits active OBS theme)
     inputsList_ = new QListWidget(this);
-    inputsList_->setStyleSheet(kLowerListStyle);
     inputsList_->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(inputsList_, &QListWidget::itemSelectionChanged, this, [this]() {
         if (updating_) return;
@@ -181,7 +172,6 @@ void SourcesListWidget::SetupUI() {
     splitter_ = new QSplitter(Qt::Vertical, this);
     splitter_->setChildrenCollapsible(false);
     splitter_->setHandleWidth(5);
-    splitter_->setStyleSheet(kSplitterStylesheet);
     splitter_->addWidget(framesList_);
     splitter_->addWidget(inputsList_);
     splitter_->setSizes({160, 120});
@@ -274,8 +264,6 @@ void SourcesListWidget::RefreshList() {
 }
 
 void SourcesListWidget::PopulateAddMenu(QMenu* menu) {
-    menu->setStyleSheet(kMenuStylesheet);
-
     auto* canvas = DisplayModel::Instance().GetActiveCanvas();
     if (!canvas) return;
 
@@ -293,7 +281,6 @@ void SourcesListWidget::PopulateAddMenu(QMenu* menu) {
 
     // 3. SCENE
     auto* sceneSub = menu->addMenu("SCENE");
-    sceneSub->setStyleSheet(kMenuStylesheet);
     char** sceneNames = obs_frontend_get_scene_names();
     if (sceneNames) {
         for (char** name = sceneNames; *name != nullptr; ++name) {
@@ -307,7 +294,6 @@ void SourcesListWidget::PopulateAddMenu(QMenu* menu) {
 
     // 4. CANVAS
     auto* canvasSub = menu->addMenu("CANVAS");
-    canvasSub->setStyleSheet(kMenuStylesheet);
     const auto& config = DisplayModel::Instance().GetConfig();
     for (const auto& c : config.canvases) {
         if (c.id != canvas->id) {
@@ -319,7 +305,6 @@ void SourcesListWidget::PopulateAddMenu(QMenu* menu) {
 
     // 5. OBS SOURCE
     auto* srcSub = menu->addMenu("SOURCE");
-    srcSub->setStyleSheet(kMenuStylesheet);
     obs_enum_sources([](void* param, obs_source_t* source) -> bool {
         auto* subMenu = static_cast<QMenu*>(param);
         if (source && subMenu) {
@@ -470,7 +455,6 @@ void SourcesListWidget::ShowContextMenuForList(QListWidget* list, const QPoint& 
     }
 
     QMenu menu(this);
-    menu.setStyleSheet(kMenuStylesheet);
 
     auto* addSub = menu.addMenu("Add");
     PopulateAddMenu(addSub);
@@ -496,7 +480,6 @@ void SourcesListWidget::ShowContextMenuForList(QListWidget* list, const QPoint& 
         menu.addSeparator();
 
         auto* transformMenu = menu.addMenu("Transform");
-        transformMenu->setStyleSheet(kMenuStylesheet);
         bool editable = !src->locked;
 
         QAction* actReset = transformMenu->addAction("Reset Transform", [cid = canvas->id, sid = src->id]() {
@@ -547,7 +530,6 @@ void SourcesListWidget::ShowContextMenuForList(QListWidget* list, const QPoint& 
 
         int row = list->row(item);
         auto* orderMenu = menu.addMenu("Order");
-        orderMenu->setStyleSheet(kMenuStylesheet);
         QAction* actUp = orderMenu->addAction("Move Up", this, &SourcesListWidget::OnMoveUp);
         QAction* actDown = orderMenu->addAction("Move Down", this, &SourcesListWidget::OnMoveDown);
         actUp->setEnabled(row > 0);

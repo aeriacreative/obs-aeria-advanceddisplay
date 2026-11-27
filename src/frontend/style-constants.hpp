@@ -1,80 +1,67 @@
 #pragma once
 
-#include <QString>
 #include <QColor>
-#include <QPushButton>
+#include <QEvent>
+#include <QFrame>
+#include <QLabel>
 #include <QPainter>
 #include <QPainterPath>
-#include <QMenu>
+#include <QPalette>
+#include <QPushButton>
+#include <QStyle>
+#include <QWidget>
+#include <obs-frontend-api.h>
+#include <util/config-file.h>
 
 namespace AeriaDisplay {
 
-// ─── OBS Studio Native Dark (Yami) Palette ─────────────────────────────────
-static const QString kColorBgDark        = "#1D2026";
-static const QString kColorPanelBg       = "#23262E";
-static const QString kColorPanelHeader   = "#272B34";
-static const QString kColorControlBg     = "#2C303A";
-static const QString kColorCardHover     = "#373C48";
-static const QString kColorCardSelected  = "#2B5CD6"; // OBS Yami selection blue
-static const QString kColorSelectionHover= "#3B6FE6";
-static const QString kColorAccentRed     = "#E5252A"; // OBS preview transform red
-static const QString kColorAccentGreen   = "#2E7D32"; // Muted status green
-static const QString kColorCropGreen     = "#00E040"; // OBS crop edge green
-static const QString kColorBorder        = "#3A3F4B";
-static const QString kColorTextDim       = "#9BA1AD";
-static const QString kColorTextBright    = "#E6E8EC";
+inline void RepolishWidget(QWidget* w) {
+    if (!w || !w->style()) return;
+    w->style()->unpolish(w);
+    w->style()->polish(w);
+    w->update();
+}
 
-// ─── Shared Native OBS Stylesheets ─────────────────────────────────────────
-static const QString kMenuStylesheet =
-    "QMenu { background: #23262E; color: #E6E8EC; border: 1px solid #3A3F4B; font-family: 'Segoe UI', sans-serif; font-size: 11px; padding: 4px; }"
-    "QMenu::item { padding: 5px 22px 5px 12px; border-radius: 2px; }"
-    "QMenu::item:selected { background: #2B5CD6; color: #FFFFFF; }"
-    "QMenu::item:disabled { color: #6B7280; background: transparent; }"
-    "QMenu::separator { height: 1px; background: #3A3F4B; margin: 4px 0; }";
+inline QLabel* CreateSectionTitleLabel(const QString& text, QWidget* parent = nullptr) {
+    auto* lbl = new QLabel(text, parent);
+    lbl->setFrameShape(QFrame::StyledPanel);
+    lbl->setAutoFillBackground(true);
+    lbl->setBackgroundRole(QPalette::Button);
+    lbl->setMargin(4);
+    QFont f = lbl->font();
+    f.setBold(true);
+    lbl->setFont(f);
+    return lbl;
+}
 
-static const QString kPanelTitleStylesheet =
-    "font-family: 'Segoe UI', sans-serif; font-size: 11px; font-weight: bold; color: #E6E8EC; "
-    "background: #272B34; padding: 4px 8px; border: 1px solid #3A3F4B; border-radius: 3px;";
+inline void GetObsAccessibilityColors(QColor& outRed, QColor& outGreen, QColor& outBlue) {
+    outRed = QColor(255, 0, 0);
+    outGreen = QColor(0, 224, 64);
+    outBlue = QColor(43, 92, 214);
 
-static const QString kListStylesheet =
-    "QListWidget { background: #23262E; color: #E6E8EC; border: 1px solid #3A3F4B; border-radius: 3px; font-family: 'Segoe UI', sans-serif; font-size: 11px; padding: 2px; outline: 0; }"
-    "QListWidget::item { padding: 4px 6px; border-radius: 2px; margin-bottom: 1px; }"
-    "QListWidget::item:hover { background: #2F3440; }"
-    "QListWidget::item:selected { background: #2B5CD6; color: #FFFFFF; }";
+    config_t* cfg = obs_frontend_get_user_config();
+    if (!cfg) return;
 
-static const QString kButtonStylesheet =
-    "QPushButton { background: #2C303A; color: #E6E8EC; border: 1px solid #3A3F4B; border-radius: 3px; padding: 3px 10px; font-family: 'Segoe UI', sans-serif; font-size: 11px; }"
-    "QPushButton:hover { background: #373C48; border-color: #4D5466; }"
-    "QPushButton:pressed { background: #1E2128; }"
-    "QPushButton:disabled { background: #23262E; color: #6B7280; border-color: #2E323D; }";
+    auto decodeColor = [](uint64_t val, const QColor& fallback) -> QColor {
+        if (val == 0) return fallback;
+        int r = static_cast<int>(val & 0xFF);
+        int g = static_cast<int>((val >> 8) & 0xFF);
+        int b = static_cast<int>((val >> 16) & 0xFF);
+        return QColor(r, g, b);
+    };
 
-static const QString kToggleButtonStylesheet =
-    "QPushButton { background: #2C303A; color: #B8BEC9; border: 1px solid #3A3F4B; border-radius: 3px; padding: 3px 10px; font-family: 'Segoe UI', sans-serif; font-size: 11px; }"
-    "QPushButton:hover { background: #373C48; color: #FFFFFF; }"
-    "QPushButton:checked { background: #2B5CD6; color: #FFFFFF; border-color: #3B6FE6; font-weight: bold; }"
-    "QPushButton:disabled { background: #23262E; color: #6B7280; border-color: #2E323D; }";
+    if (config_has_user_value(cfg, "Accessibility", "SelectRed")) {
+        outRed = decodeColor(static_cast<uint64_t>(config_get_int(cfg, "Accessibility", "SelectRed")), outRed);
+    }
+    if (config_has_user_value(cfg, "Accessibility", "SelectGreen")) {
+        outGreen = decodeColor(static_cast<uint64_t>(config_get_int(cfg, "Accessibility", "SelectGreen")), outGreen);
+    }
+    if (config_has_user_value(cfg, "Accessibility", "SelectBlue")) {
+        outBlue = decodeColor(static_cast<uint64_t>(config_get_int(cfg, "Accessibility", "SelectBlue")), outBlue);
+    }
+}
 
-static const QString kPrimaryButtonStylesheet =
-    "QPushButton { background: #2B5CD6; color: #FFFFFF; border: 1px solid #3B6FE6; border-radius: 3px; padding: 3px 14px; font-family: 'Segoe UI', sans-serif; font-size: 11px; font-weight: bold; }"
-    "QPushButton:hover { background: #3B6FE6; }"
-    "QPushButton:pressed { background: #224AB0; }";
-
-static const QString kSpinBoxStylesheet =
-    "QSpinBox, QDoubleSpinBox { background: #1E2128; color: #E6E8EC; border: 1px solid #3A3F4B; border-radius: 3px; padding: 2px 4px; font-family: 'Segoe UI', sans-serif; font-size: 10px; }"
-    "QSpinBox:focus, QDoubleSpinBox:focus { border-color: #3B6FE6; }"
-    "QSpinBox:disabled, QDoubleSpinBox:disabled { background: #1A1C22; color: #6B7280; border-color: #2D313B; }";
-
-static const QString kComboBoxStylesheet =
-    "QComboBox { background: #2C303A; color: #E6E8EC; border: 1px solid #3A3F4B; border-radius: 3px; padding: 3px 6px; font-family: 'Segoe UI', sans-serif; font-size: 10px; }"
-    "QComboBox:hover { background: #373C48; border-color: #4D5466; }"
-    "QComboBox::drop-down { border: none; width: 16px; }"
-    "QComboBox QAbstractItemView { background: #23262E; color: #E6E8EC; border: 1px solid #3A3F4B; selection-background-color: #2B5CD6; selection-color: #FFFFFF; }";
-
-static const QString kSplitterStylesheet =
-    "QSplitter::handle { background: #2B2F39; }"
-    "QSplitter::handle:hover { background: #4E5669; }";
-
-// ─── Vector Painted Buttons ────────────────────────────────────────────────
+// ─── Palette-Aware Vector Icon Button (Adapts to any active OBS Theme) ───────
 
 class MiniIconButton : public QPushButton {
 public:
@@ -88,7 +75,7 @@ public:
     {
         setFixedSize(frameless ? 20 : 24, frameless ? 20 : 24);
         setCursor(Qt::PointingHandCursor);
-        setStyleSheet("QPushButton { border: none; background: transparent; padding: 0px; margin: 0px; }");
+        setFlat(true);
     }
 
     void SetActive(bool active) {
@@ -107,31 +94,60 @@ public:
     }
 
 protected:
+    void changeEvent(QEvent* event) override {
+        QPushButton::changeEvent(event);
+        if (event->type() == QEvent::PaletteChange || event->type() == QEvent::StyleChange) {
+            update();
+        }
+    }
+
     void paintEvent(QPaintEvent*) override {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing, true);
 
+        const QPalette pal = palette();
+        const QColor winBg = pal.color(QPalette::Window);
+        const bool isLightTheme = (winBg.lightness() > 128);
+
+        const QColor btnBase = pal.color(QPalette::Button);
+        const QColor highlight = pal.color(QPalette::Highlight);
+        const QColor borderNormal = pal.color(QPalette::Mid);
+
         if (!frameless_) {
             QRect r = rect().adjusted(1, 1, -1, -1);
-            QColor bg = isDown() ? QColor("#1E2128")
-                      : (active_ ? QColor("#2B5CD6")
-                      : (underMouse() ? QColor("#373C48") : QColor("#2C303A")));
-            QColor border = active_ ? QColor("#4A7BF7")
-                          : (underMouse() ? QColor("#4D5466") : QColor("#3A3F4B"));
+            QColor bg = btnBase;
+            QColor border = borderNormal;
+            if (!isEnabled()) {
+                bg = pal.color(QPalette::Disabled, QPalette::Button);
+            } else if (isDown()) {
+                bg = pal.color(QPalette::Dark);
+            } else if (active_) {
+                bg = highlight;
+                border = highlight.lighter(115);
+            } else if (underMouse()) {
+                bg = isLightTheme ? btnBase.darker(108) : btnBase.lighter(120);
+                border = pal.color(QPalette::WindowText);
+                border.setAlpha(110);
+            }
             p.setBrush(bg);
             p.setPen(border);
             p.drawRoundedRect(r, 3, 3);
         } else if (underMouse()) {
-            p.setBrush(QColor(255, 255, 255, 28));
+            QColor hoverFill = pal.color(QPalette::WindowText);
+            hoverFill.setAlpha(32);
+            p.setBrush(hoverFill);
             p.setPen(Qt::NoPen);
             p.drawRoundedRect(rect().adjusted(1, 1, -1, -1), 3, 3);
         }
 
-        QColor iconColor = active_ ? QColor("#FFFFFF")
-                         : (underMouse() ? QColor("#FFFFFF") : QColor("#C8CDD6"));
-        if (type_ == IconType::EyeHidden || type_ == IconType::LockOpen) {
-            iconColor = underMouse() ? QColor("#D8DCE2") : QColor("#7C8391");
+        QColor iconColor = active_ ? pal.color(QPalette::HighlightedText) : pal.color(QPalette::ButtonText);
+        if (!isEnabled()) {
+            iconColor = pal.color(QPalette::Disabled, QPalette::ButtonText);
+        } else if (type_ == IconType::EyeHidden || type_ == IconType::LockOpen) {
+            iconColor = pal.color(QPalette::WindowText);
+            iconColor.setAlpha(underMouse() ? 220 : 120);
         }
+
         p.setPen(QPen(iconColor, 1.5f, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         p.setBrush(Qt::NoBrush);
 
@@ -144,7 +160,6 @@ protected:
             p.drawLine(cx, cy - 4, cx, cy + 4);
             break;
         case IconType::Delete:
-            // Simple OBS-style trash can
             p.drawLine(cx - 4, cy - 3, cx + 4, cy - 3);
             p.drawLine(cx - 2, cy - 5, cx + 2, cy - 5);
             p.drawRect(cx - 3, cy - 3, 6, 8);
@@ -160,11 +175,10 @@ protected:
             p.drawLine(cx, cy + 2, cx + 4, cy - 2);
             break;
         case IconType::Snap: {
-            // Clear U-shaped Magnet icon
             p.drawArc(cx - 4, cy - 4, 8, 8, 0, 180 * 16);
             p.drawLine(cx - 4, cy, cx - 4, cy + 4);
             p.drawLine(cx + 4, cy, cx + 4, cy + 4);
-            p.setPen(QPen(active_ ? QColor("#FFFFFF") : QColor("#E0E4EC"), 2.0f, Qt::SolidLine, Qt::FlatCap));
+            p.setPen(QPen(iconColor, 2.0f, Qt::SolidLine, Qt::FlatCap));
             p.drawLine(cx - 4, cy + 3, cx - 4, cy + 5);
             p.drawLine(cx + 4, cy + 3, cx + 4, cy + 5);
             break;

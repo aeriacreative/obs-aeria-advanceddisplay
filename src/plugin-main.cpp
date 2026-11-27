@@ -9,13 +9,16 @@
 #include <obs-module.h>
 #include <obs-frontend-api.h>
 #include <QMainWindow>
+#include <QMetaObject>
+#include <QPointer>
 
 OBS_DECLARE_MODULE()
 OBS_MODULE_USE_DEFAULT_LOCALE(PLUGIN_NAME, "en-US")
 OBS_MODULE_AUTHOR(PLUGIN_AUTHOR)
 
 namespace {
-    static AeriaDisplay::AdvancedDisplayWindow* s_editor_window = nullptr;
+    static QPointer<AeriaDisplay::AdvancedDisplayWindow> s_editor_window;
+    static bool s_frontend_exited = false;
 
     void SavePluginConfig() {
         char* path = obs_module_config_path("config.json");
@@ -46,11 +49,27 @@ namespace {
     }
 
     void OnFrontendEvent(enum obs_frontend_event event, void*) {
-        if (event == OBS_FRONTEND_EVENT_EXIT) {
+        if (event == OBS_FRONTEND_EVENT_SCENE_COLLECTION_CLEANUP) {
             SavePluginConfig();
+            if (s_editor_window && s_editor_window->isVisible()) {
+                s_editor_window->hide();
+            }
             AeriaDisplay::ProjectorManager::Instance().StopAllProjectors();
             AeriaDisplay::VideoFeedCapture::Instance().ReleaseResources();
             AeriaDisplay::CanvasSourceObs::Shutdown();
+        } else if (event == OBS_FRONTEND_EVENT_EXIT) {
+            s_frontend_exited = true;
+            SavePluginConfig();
+            if (s_editor_window) {
+                s_editor_window->PrepareForShutdown();
+            }
+            AeriaDisplay::ProjectorManager::Instance().StopAllProjectors();
+            AeriaDisplay::VideoFeedCapture::Instance().ReleaseResources();
+            AeriaDisplay::CanvasSourceObs::Shutdown();
+        } else if (event == OBS_FRONTEND_EVENT_THEME_CHANGED) {
+            if (s_editor_window) {
+                QMetaObject::invokeMethod(s_editor_window, "OnObsThemeChanged", Qt::QueuedConnection);
+            }
         }
     }
 }
@@ -100,16 +119,22 @@ bool obs_module_load(void) {
 void obs_module_unload(void) {
     blog(LOG_INFO, "Unloading %s", PLUGIN_NAME);
     SavePluginConfig();
+    if (s_editor_window) {
+        s_editor_window->PrepareForShutdown();
+    }
     AeriaDisplay::ProjectorManager::Instance().StopAllProjectors();
-    obs_frontend_remove_save_callback(OnSaveCallback, nullptr);
-    obs_frontend_remove_event_callback(OnFrontendEvent, nullptr);
+
+    if (!s_frontend_exited) {
+        obs_frontend_remove_save_callback(OnSaveCallback, nullptr);
+        obs_frontend_remove_event_callback(OnFrontendEvent, nullptr);
+    }
 
     AeriaDisplay::VideoFeedCapture::Instance().ReleaseResources();
     AeriaDisplay::CanvasSourceObs::Shutdown();
 
     if (s_editor_window) {
-        delete s_editor_window;
-        s_editor_window = nullptr;
+        delete s_editor_window.data();
+        s_editor_window.clear();
     }
 }
 

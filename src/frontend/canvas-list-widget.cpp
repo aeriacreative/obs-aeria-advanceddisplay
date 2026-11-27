@@ -26,13 +26,11 @@ void CanvasListWidget::SetupUI() {
     mainLayout->setSpacing(4);
 
     // Title Header
-    titleLabel_ = new QLabel("Virtual Canvas", this);
-    titleLabel_->setStyleSheet(kPanelTitleStylesheet);
+    titleLabel_ = CreateSectionTitleLabel("Virtual Canvas", this);
     mainLayout->addWidget(titleLabel_);
 
-    // List Widget
+    // List Widget (inherits active OBS theme)
     listWidget_ = new QListWidget(this);
-    listWidget_->setStyleSheet(kListStylesheet);
     listWidget_->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(listWidget_, &QListWidget::itemSelectionChanged, this, &CanvasListWidget::OnItemSelectionChanged);
     connect(listWidget_, &QListWidget::itemDoubleClicked, this, &CanvasListWidget::OnItemDoubleClicked);
@@ -161,7 +159,6 @@ void CanvasListWidget::OnContextMenu(const QPoint& pos) {
     }
 
     QMenu menu(this);
-    menu.setStyleSheet(kMenuStylesheet);
 
     menu.addAction("Add...", this, &CanvasListWidget::OnAddCanvas);
     menu.addSeparator();
@@ -183,7 +180,6 @@ void CanvasListWidget::OnContextMenu(const QPoint& pos) {
 
     int row = item ? listWidget_->row(item) : -1;
     auto* orderMenu = menu.addMenu("Order");
-    orderMenu->setStyleSheet(kMenuStylesheet);
     QAction* actUp = orderMenu->addAction("Move Up", this, &CanvasListWidget::OnMoveUp);
     QAction* actDown = orderMenu->addAction("Move Down", this, &CanvasListWidget::OnMoveDown);
     actUp->setEnabled(hasItem && row > 0);

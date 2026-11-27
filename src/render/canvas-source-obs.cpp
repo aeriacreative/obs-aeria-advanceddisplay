@@ -17,7 +17,8 @@ namespace {
     static gs_effect_t* s_homographyEffect = nullptr;
     static gs_effect_t* s_meshEffect = nullptr;
     static gs_texrender_t* s_fallbackTexRender = nullptr;
-    static gs_texrender_t* s_cropTexRender = nullptr;
+    static gs_texrender_t* s_previewTexRender = nullptr;
+    static gs_texrender_t* s_cropTexRender[4] = {nullptr, nullptr, nullptr, nullptr};
     static std::unordered_map<std::string, obs_source_t*> s_canvasSourceMap;
     static std::mutex s_sourceMapMutex;
     static thread_local int s_renderDepth = 0;
@@ -416,8 +417,6 @@ technique Draw
         }
 
         if (srcW > 0 && srcH > 0) {
-            obs_source_inc_showing(targetSource);
-
             float cropL = std::clamp(src.input.crop_left, 0.0f, static_cast<float>(srcW) - 1.0f);
             float cropT = std::clamp(src.input.crop_top, 0.0f, static_cast<float>(srcH) - 1.0f);
             float cropR = std::clamp(src.input.crop_right, 0.0f, static_cast<float>(srcW) - cropL - 1.0f);
@@ -431,12 +430,14 @@ technique Draw
             uint32_t cropTexH = std::max(1u, static_cast<uint32_t>(std::round(croppedH)));
 
             if (hasCrop) {
-                if (!s_cropTexRender) {
-                    s_cropTexRender = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
+                int depthIdx = std::clamp(s_renderDepth, 0, 3);
+                if (!s_cropTexRender[depthIdx]) {
+                    s_cropTexRender[depthIdx] = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
                 }
-                if (s_cropTexRender) {
-                    gs_texrender_reset(s_cropTexRender);
-                    if (gs_texrender_begin(s_cropTexRender, cropTexW, cropTexH)) {
+                gs_texrender_t* cropTR = s_cropTexRender[depthIdx];
+                if (cropTR) {
+                    gs_texrender_reset(cropTR);
+                    if (gs_texrender_begin(cropTR, cropTexW, cropTexH)) {
                         vec4 zero;
                         vec4_set(&zero, 0.0f, 0.0f, 0.0f, 0.0f);
                         gs_clear(GS_CLEAR_COLOR, &zero, 0.0f, 0);
@@ -445,8 +446,8 @@ technique Draw
                         gs_reset_blend_state();
                         obs_source_video_render(targetSource);
                         gs_blend_state_pop();
-                        gs_texrender_end(s_cropTexRender);
-                        croppedTex = gs_texrender_get_texture(s_cropTexRender);
+                        gs_texrender_end(cropTR);
+                        croppedTex = gs_texrender_get_texture(cropTR);
                     }
                 }
             }
@@ -487,8 +488,6 @@ technique Draw
             }
 
             gs_matrix_pop();
-
-            obs_source_dec_showing(targetSource);
         }
 
         if (shouldRelease) {
@@ -771,9 +770,15 @@ void CanvasSourceObs::Shutdown() {
     }
 
     obs_enter_graphics();
-    if (s_cropTexRender) {
-        gs_texrender_destroy(s_cropTexRender);
-        s_cropTexRender = nullptr;
+    for (int i = 0; i < 4; ++i) {
+        if (s_cropTexRender[i]) {
+            gs_texrender_destroy(s_cropTexRender[i]);
+            s_cropTexRender[i] = nullptr;
+        }
+    }
+    if (s_previewTexRender) {
+        gs_texrender_destroy(s_previewTexRender);
+        s_previewTexRender = nullptr;
     }
     if (s_fallbackTexRender) {
         gs_texrender_destroy(s_fallbackTexRender);
@@ -843,6 +848,40 @@ void CanvasSourceObs::RenderCanvas(const std::string& canvasId, uint32_t width, 
         s_fallbackTexRender = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
     }
     RenderCanvasWithTexRender(canvas, width, height, s_fallbackTexRender);
+}
+
+void CanvasSourceObs::RenderCanvasInputPreview(const std::string& canvasId) {
+    VirtualCanvas canvas;
+    if (!DisplayModel::Instance().GetCanvasSnapshot(canvasId, canvas)) {
+        return;
+    }
+    if (s_renderDepth >= 4) return;
+    ++s_renderDepth;
+
+    gs_blend_state_push();
+    gs_reset_blend_state();
+
+    auto inputSources = canvas.GetInputSources();
+    for (auto* src : inputSources) {
+        if (src) {
+            RenderInputSourceLayer(*src, canvas.id);
+        }
+    }
+
+    gs_blend_state_pop();
+    --s_renderDepth;
+}
+
+void CanvasSourceObs::RenderCanvasOutputPreview(const std::string& canvasId, uint32_t width, uint32_t height) {
+    VirtualCanvas canvas;
+    if (!DisplayModel::Instance().GetCanvasSnapshot(canvasId, canvas)) {
+        return;
+    }
+
+    if (!s_previewTexRender) {
+        s_previewTexRender = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
+    }
+    RenderCanvasWithTexRender(canvas, width, height, s_previewTexRender);
 }
 
 } // namespace AeriaDisplay

@@ -11,6 +11,8 @@
 #include <QFileDialog>
 #include <QMessageBox>
 #include <QCloseEvent>
+#include <QHideEvent>
+#include <QEvent>
 #include <QMenu>
 #include <obs-module.h>
 #include <unordered_set>
@@ -25,8 +27,6 @@ AdvancedDisplayWindow::AdvancedDisplayWindow(QWidget* parent)
     setSizeGripEnabled(true);
     setMinimumSize(850, 520);
     resize(1240, 780);
-    setStyleSheet(QString("QDialog { background: %1; color: %2; font-family: 'Segoe UI', sans-serif; }")
-                      .arg(kColorBgDark, kColorTextBright));
 
     SetupUI();
     UpdateTabAndModeUI();
@@ -112,12 +112,10 @@ void AdvancedDisplayWindow::SetupUI() {
     // ─── Main 3-Column Splitter ──────────────────────────────────────────────
     auto* splitter = new QSplitter(Qt::Horizontal, this);
     splitter->setHandleWidth(5);
-    splitter->setStyleSheet(kSplitterStylesheet);
 
     // ─── 1. Left Column (Virtual Canvas & Canvas Sources - Resizable Vertical Splitter) ────
     auto* leftSplitter = new QSplitter(Qt::Vertical, splitter);
     leftSplitter->setHandleWidth(5);
-    leftSplitter->setStyleSheet(kSplitterStylesheet);
     leftSplitter->setMinimumWidth(180);
 
     canvasList_ = new CanvasListWidget(leftSplitter);
@@ -148,7 +146,6 @@ void AdvancedDisplayWindow::SetupUI() {
     btnTabInput_->setCursor(Qt::PointingHandCursor);
     btnTabInput_->setMinimumWidth(110);
     btnTabInput_->setFixedHeight(26);
-    btnTabInput_->setStyleSheet(kToggleButtonStylesheet);
     connect(btnTabInput_, &QPushButton::clicked, this, &AdvancedDisplayWindow::OnTabInputClicked);
     topCenterLayout->addWidget(btnTabInput_);
 
@@ -157,7 +154,6 @@ void AdvancedDisplayWindow::SetupUI() {
     btnTabOutput_->setCursor(Qt::PointingHandCursor);
     btnTabOutput_->setMinimumWidth(110);
     btnTabOutput_->setFixedHeight(26);
-    btnTabOutput_->setStyleSheet(kToggleButtonStylesheet);
     connect(btnTabOutput_, &QPushButton::clicked, this, &AdvancedDisplayWindow::OnTabOutputClicked);
     topCenterLayout->addWidget(btnTabOutput_);
 
@@ -168,7 +164,6 @@ void AdvancedDisplayWindow::SetupUI() {
     btnModeEditPoint_->setCheckable(true);
     btnModeEditPoint_->setCursor(Qt::PointingHandCursor);
     btnModeEditPoint_->setFixedHeight(24);
-    btnModeEditPoint_->setStyleSheet(kToggleButtonStylesheet);
     connect(btnModeEditPoint_, &QPushButton::clicked, this, &AdvancedDisplayWindow::OnEditPointClicked);
     topCenterLayout->addWidget(btnModeEditPoint_);
 
@@ -176,7 +171,6 @@ void AdvancedDisplayWindow::SetupUI() {
     btnModeTransform_->setCheckable(true);
     btnModeTransform_->setCursor(Qt::PointingHandCursor);
     btnModeTransform_->setFixedHeight(24);
-    btnModeTransform_->setStyleSheet(kToggleButtonStylesheet);
     connect(btnModeTransform_, &QPushButton::clicked, this, &AdvancedDisplayWindow::OnTransformClicked);
     topCenterLayout->addWidget(btnModeTransform_);
 
@@ -194,35 +188,31 @@ void AdvancedDisplayWindow::SetupUI() {
     bottomToolLayout->setContentsMargins(0, 0, 0, 0);
     bottomToolLayout->setSpacing(6);
 
-    const QString kZoomBtnStyle =
-        "QPushButton { background: #2C303A; color: #E6E8EC; border: 1px solid #3A3F4B; border-radius: 3px; font-weight: bold; padding: 0px; }"
-        "QPushButton:hover { background: #373C48; border-color: #4D5466; }";
-
     // Zoom controls: [-] [ 33% ] [+]
     btnZoomOut_ = new QPushButton("−", bottomToolBar);
     btnZoomOut_->setFixedSize(24, 24);
     btnZoomOut_->setCursor(Qt::PointingHandCursor);
-    btnZoomOut_->setStyleSheet(kZoomBtnStyle);
     connect(btnZoomOut_, &QPushButton::clicked, this, &AdvancedDisplayWindow::OnZoomOut);
     bottomToolLayout->addWidget(btnZoomOut_);
 
     lblZoom_ = new QLabel("100%", bottomToolBar);
-    lblZoom_->setFixedWidth(44);
+    lblZoom_->setFixedWidth(46);
     lblZoom_->setFixedHeight(24);
     lblZoom_->setAlignment(Qt::AlignCenter);
-    lblZoom_->setStyleSheet("background: #1E2128; color: #E6E8EC; border: 1px solid #3A3F4B; border-radius: 3px; font-size: 10px; font-weight: bold; padding: 2px;");
+    lblZoom_->setFrameShape(QFrame::StyledPanel);
+    QFont zf = lblZoom_->font();
+    zf.setBold(true);
+    lblZoom_->setFont(zf);
     bottomToolLayout->addWidget(lblZoom_);
 
     btnZoomIn_ = new QPushButton("+", bottomToolBar);
     btnZoomIn_->setFixedSize(24, 24);
     btnZoomIn_->setCursor(Qt::PointingHandCursor);
-    btnZoomIn_->setStyleSheet(kZoomBtnStyle);
     connect(btnZoomIn_, &QPushButton::clicked, this, &AdvancedDisplayWindow::OnZoomIn);
     bottomToolLayout->addWidget(btnZoomIn_);
 
     comboScalePreset_ = new QComboBox(bottomToolBar);
     comboScalePreset_->setFixedHeight(24);
-    comboScalePreset_->setStyleSheet(kComboBoxStylesheet);
     comboScalePreset_->addItem("Scale to Window", "fit");
     comboScalePreset_->addItem("50%", "50%");
     comboScalePreset_->addItem("100%", "100%");
@@ -263,14 +253,14 @@ void AdvancedDisplayWindow::SetupUI() {
     btnCancel_ = new QPushButton("Cancel", bottomToolBar);
     btnCancel_->setCursor(Qt::PointingHandCursor);
     btnCancel_->setFixedHeight(24);
-    btnCancel_->setStyleSheet(kButtonStylesheet);
     connect(btnCancel_, &QPushButton::clicked, this, &AdvancedDisplayWindow::OnCancel);
     bottomToolLayout->addWidget(btnCancel_);
 
     btnSaveClose_ = new QPushButton("Save & Close", bottomToolBar);
     btnSaveClose_->setCursor(Qt::PointingHandCursor);
     btnSaveClose_->setFixedHeight(24);
-    btnSaveClose_->setStyleSheet(kPrimaryButtonStylesheet);
+    btnSaveClose_->setProperty("class", "button-primary");
+    RepolishWidget(btnSaveClose_);
     connect(btnSaveClose_, &QPushButton::clicked, this, &AdvancedDisplayWindow::OnSaveAndClose);
     bottomToolLayout->addWidget(btnSaveClose_);
 
@@ -278,13 +268,18 @@ void AdvancedDisplayWindow::SetupUI() {
 
     // Clickable Credit Link at the very bottom center
     auto* creditLabel = new QLabel(
-        "<a href='https://github.com/aeriacreative' style='color:#6D7484; text-decoration:none; font-size:10px; font-weight:bold;'>"
+        "<a href='https://github.com/aeriacreative' style='text-decoration:none;'>"
         "Aeria Advanced Display (github.com/aeriacreative)</a>",
         centerCol
     );
     creditLabel->setTextFormat(Qt::RichText);
     creditLabel->setOpenExternalLinks(true);
     creditLabel->setAlignment(Qt::AlignCenter);
+    QFont cf = creditLabel->font();
+    cf.setPointSize(8);
+    cf.setBold(true);
+    creditLabel->setFont(cf);
+    creditLabel->setEnabled(false);
     centerLayout->addWidget(creditLabel);
 
     splitter->addWidget(centerCol);
@@ -292,7 +287,6 @@ void AdvancedDisplayWindow::SetupUI() {
     // ─── 3. Right Column (Canvas Settings & Sources Settings - Resizable Vertical Splitter) ────
     auto* rightSplitter = new QSplitter(Qt::Vertical, splitter);
     rightSplitter->setHandleWidth(5);
-    rightSplitter->setStyleSheet(kSplitterStylesheet);
     rightSplitter->setMinimumWidth(200);
 
     canvasSettings_ = new CanvasSettingsPanel(rightSplitter);
@@ -386,7 +380,6 @@ void AdvancedDisplayWindow::OnRedo() {
 
 void AdvancedDisplayWindow::OnConfigMenu() {
     QMenu menu(this);
-    menu.setStyleSheet(kMenuStylesheet);
 
     menu.addAction("Export Config...", this, &AdvancedDisplayWindow::OnExportConfig);
     menu.addAction("Import Config...", this, &AdvancedDisplayWindow::OnImportConfig);
@@ -451,6 +444,45 @@ void AdvancedDisplayWindow::OnCancel() {
 void AdvancedDisplayWindow::closeEvent(QCloseEvent* event) {
     VideoFeedCapture::Instance().ReleaseAllActiveSources();
     event->accept();
+}
+
+void AdvancedDisplayWindow::hideEvent(QHideEvent* event) {
+    VideoFeedCapture::Instance().ReleaseAllActiveSources();
+    QDialog::hideEvent(event);
+}
+
+void AdvancedDisplayWindow::changeEvent(QEvent* event) {
+    QDialog::changeEvent(event);
+    if (event->type() == QEvent::StyleChange || event->type() == QEvent::PaletteChange) {
+        RepolishWidget(btnSaveClose_);
+        if (viewport_) {
+            viewport_->RefreshTheme();
+        }
+    }
+}
+
+void AdvancedDisplayWindow::PrepareForShutdown() {
+    VideoFeedCapture::Instance().ReleaseAllActiveSources();
+    if (viewport_) {
+        viewport_->ShutdownDisplay();
+    }
+    if (isVisible()) {
+        hide();
+    }
+}
+
+void AdvancedDisplayWindow::OnObsThemeChanged() {
+    RepolishWidget(this);
+    RepolishWidget(btnSaveClose_);
+    if (canvasSettings_) {
+        canvasSettings_->RefreshPanel();
+    }
+    if (sourcesList_) {
+        sourcesList_->RefreshList();
+    }
+    if (viewport_) {
+        viewport_->RefreshTheme();
+    }
 }
 
 } // namespace AeriaDisplay
