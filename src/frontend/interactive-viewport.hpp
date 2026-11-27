@@ -34,6 +34,7 @@ protected:
     void wheelEvent(QWheelEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
     void keyReleaseEvent(QKeyEvent* event) override;
+    void contextMenuEvent(QContextMenuEvent* event) override;
 
 private:
     enum class DragMode {
@@ -60,9 +61,10 @@ private:
     void DrawOutputCanvas(QPainter& p, VirtualCanvas* canvas, const QRectF& canvasWidgetRect);
     void DrawSnapLines(QPainter& p);
 
-    HandleType HitTestHandles(const QRectF& rect, const QPointF& canvasPos, float handleSize) const;
+    HandleType HitTestHandles(const QRectF& rect, const QPointF& canvasPos, float handleSize, bool allowRotate = false) const;
+    HandleType HitTestInputHandles(const InputTransform& t, const QPointF& canvasPos, float handleSize, bool allowRotate) const;
     int HitTestCorners(const Point2D corners[4], const QPointF& canvasPos, float handleRadius) const;
-    int HitTestGridPoints(const std::vector<Point2D>& pts, const QPointF& canvasPos, float handleRadius) const;
+    int HitTestGridPoints(const std::vector<Point2D>& pts, int subdivision, const QPointF& canvasPos, float handleRadius) const;
 
     float zoom_ = 1.0f;
     QPointF pan_offset_ = QPointF(0, 0);
@@ -73,8 +75,12 @@ private:
     DragMode drag_mode_ = DragMode::None;
     HandleType active_handle_ = HandleType::None;
     int active_pin_index_ = -1;
+    int active_grid_index_ = -1;
+    bool drag_undo_pushed_ = false;
     QPointF drag_start_widget_;
     QPointF drag_start_canvas_;
+    QPointF drag_rotate_center_;
+    float drag_start_angle_ = 0.0f;
 
     InputTransform orig_input_;
     OutputTransform orig_output_;

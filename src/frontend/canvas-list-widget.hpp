@@ -19,13 +19,19 @@ public:
 private slots:
     void OnAddCanvas();
     void OnDeleteCanvas();
+    void OnRenameCanvas();
+    void OnDuplicateCanvas();
+    void OnCopyCanvas();
+    void OnPasteCanvas();
     void OnMoveUp();
     void OnMoveDown();
     void OnItemSelectionChanged();
     void OnItemDoubleClicked(QListWidgetItem* item);
+    void OnContextMenu(const QPoint& pos);
 
 private:
     void SetupUI();
+    void SetupShortcuts();
 
     QLabel* titleLabel_ = nullptr;
     QListWidget* listWidget_ = nullptr;

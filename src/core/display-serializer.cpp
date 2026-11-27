@@ -148,7 +148,7 @@ bool DisplaySerializer::LoadFromObsData(DisplayConfig& config, obs_data_t* data)
                     cs.name = sname ? sname : "Source";
                     cs.type = static_cast<SourceType>(obs_data_get_int(sData, "type"));
                     cs.target_name = starget ? starget : "";
-                    cs.visible = obs_data_get_bool(sData, "visible");
+                    cs.visible = obs_data_has_user_value(sData, "visible") ? obs_data_get_bool(sData, "visible") : true;
                     cs.locked = obs_data_get_bool(sData, "locked");
 
                     obs_data_t* inData = obs_data_get_obj(sData, "input");

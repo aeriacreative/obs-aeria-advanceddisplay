@@ -1,4 +1,5 @@
 #include "canvas-settings-panel.hpp"
+#include "style-constants.hpp"
 #include "core/display-model.hpp"
 #include "render/projector-manager.hpp"
 #include <QVBoxLayout>
@@ -23,12 +24,12 @@ void CanvasSettingsPanel::SetupUI() {
 
     // Title Header
     titleLabel_ = new QLabel("Canvas Settings", this);
-    titleLabel_->setStyleSheet("font-family: 'Segoe UI', sans-serif; font-size: 11px; font-weight: bold; color: #FFF; background: #181B24; padding: 4px 6px; border: 1px solid #363E52; border-radius: 2px;");
+    titleLabel_->setStyleSheet(kPanelTitleStylesheet);
     mainLayout->addWidget(titleLabel_);
 
     // Subtitle
     subTitleLabel_ = new QLabel("Settings for Canvas Utama", this);
-    subTitleLabel_->setStyleSheet("font-family: 'Segoe UI', sans-serif; font-size: 10px; color: #7C88A1; padding: 0 4px;");
+    subTitleLabel_->setStyleSheet("font-family: 'Segoe UI', sans-serif; font-size: 10px; color: #9BA1AD; padding: 0 4px;");
     mainLayout->addWidget(subTitleLabel_);
 
     // Canvas Size Grid
@@ -38,11 +39,11 @@ void CanvasSettingsPanel::SetupUI() {
     sizeLayout->setSpacing(6);
 
     auto* lblSize = new QLabel("Canvas Size:", sizeWidget);
-    lblSize->setStyleSheet("color: #E0E0E0; font-family: 'Segoe UI', sans-serif; font-size: 10px; font-weight: bold;");
+    lblSize->setStyleSheet("color: #D8DCE2; font-family: 'Segoe UI', sans-serif; font-size: 10px;");
     sizeLayout->addWidget(lblSize, 0, 0, 1, 2);
 
     sizePresetCombo_ = new QComboBox(sizeWidget);
-    sizePresetCombo_->setStyleSheet("QComboBox { background: #1C202A; color: #FFF; border: 1px solid #363E52; border-radius: 2px; padding: 3px 6px; font-size: 10px; font-weight: bold; } QComboBox::drop-down { border: none; }");
+    sizePresetCombo_->setStyleSheet(kComboBoxStylesheet);
     sizePresetCombo_->addItem("1920 x 1080 (FHD 16:9)", "1920x1080");
     sizePresetCombo_->addItem("1280 x 720 (HD 16:9)", "1280x720");
     sizePresetCombo_->addItem("2560 x 1440 (2K 16:9)", "2560x1440");
@@ -57,7 +58,7 @@ void CanvasSettingsPanel::SetupUI() {
     spinWidth_->setRange(100, 16384);
     spinWidth_->setValue(1920);
     spinWidth_->setSuffix(" px W");
-    spinWidth_->setStyleSheet("QSpinBox { background: #1C202A; color: #00D2FF; border: 1px solid #363E52; border-radius: 2px; padding: 2px 4px; font-size: 10px; font-weight: bold; }");
+    spinWidth_->setStyleSheet(kSpinBoxStylesheet);
     connect(spinWidth_, QOverload<int>::of(&QSpinBox::valueChanged), this, &CanvasSettingsPanel::OnCustomSizeChanged);
     sizeLayout->addWidget(spinWidth_, 2, 0);
 
@@ -65,7 +66,7 @@ void CanvasSettingsPanel::SetupUI() {
     spinHeight_->setRange(100, 16384);
     spinHeight_->setValue(1080);
     spinHeight_->setSuffix(" px H");
-    spinHeight_->setStyleSheet("QSpinBox { background: #1C202A; color: #00D2FF; border: 1px solid #363E52; border-radius: 2px; padding: 2px 4px; font-size: 10px; font-weight: bold; }");
+    spinHeight_->setStyleSheet(kSpinBoxStylesheet);
     connect(spinHeight_, QOverload<int>::of(&QSpinBox::valueChanged), this, &CanvasSettingsPanel::OnCustomSizeChanged);
     sizeLayout->addWidget(spinHeight_, 2, 1);
 
@@ -73,11 +74,11 @@ void CanvasSettingsPanel::SetupUI() {
 
     // Projector Settings
     auto* lblProjector = new QLabel("Output Projector:", this);
-    lblProjector->setStyleSheet("color: #E0E0E0; font-family: 'Segoe UI', sans-serif; font-size: 10px; font-weight: bold; margin-top: 6px;");
+    lblProjector->setStyleSheet("color: #D8DCE2; font-family: 'Segoe UI', sans-serif; font-size: 10px; margin-top: 6px;");
     mainLayout->addWidget(lblProjector);
 
     monitorCombo_ = new QComboBox(this);
-    monitorCombo_->setStyleSheet("QComboBox { background: #1C202A; color: #00D2FF; border: 1px solid #363E52; border-radius: 2px; padding: 3px 6px; font-size: 10px; font-weight: bold; } QComboBox::drop-down { border: none; }");
+    monitorCombo_->setStyleSheet(kComboBoxStylesheet);
     connect(monitorCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &CanvasSettingsPanel::OnMonitorIndexChanged);
     mainLayout->addWidget(monitorCombo_);
 
@@ -85,20 +86,14 @@ void CanvasSettingsPanel::SetupUI() {
     btnOutputProjector_ = new QPushButton("Start Output Projector", this);
     btnOutputProjector_->setCursor(Qt::PointingHandCursor);
     btnOutputProjector_->setFixedHeight(26);
-    btnOutputProjector_->setStyleSheet(
-        "QPushButton { background: #1C202A; color: #FFF; border: 1px solid #363E52; border-radius: 3px; font-family: 'Segoe UI', sans-serif; font-size: 10px; font-weight: bold; }"
-        "QPushButton:hover { background: #282E3C; border-color: #00D2FF; color: #00D2FF; }"
-    );
+    btnOutputProjector_->setStyleSheet(kButtonStylesheet);
     connect(btnOutputProjector_, &QPushButton::clicked, this, &CanvasSettingsPanel::OnToggleOutputProjector);
     mainLayout->addWidget(btnOutputProjector_);
 
     btnWindowProjector_ = new QPushButton("Start Window Projector", this);
     btnWindowProjector_->setCursor(Qt::PointingHandCursor);
-    btnWindowProjector_->setFixedHeight(24);
-    btnWindowProjector_->setStyleSheet(
-        "QPushButton { background: #141720; color: #A0A0A0; border: 1px solid #282E3C; border-radius: 3px; font-family: 'Segoe UI', sans-serif; font-size: 10px; }"
-        "QPushButton:hover { background: #1C202A; color: #FFF; border-color: #363E52; }"
-    );
+    btnWindowProjector_->setFixedHeight(26);
+    btnWindowProjector_->setStyleSheet(kButtonStylesheet);
     connect(btnWindowProjector_, &QPushButton::clicked, this, &CanvasSettingsPanel::OnToggleWindowProjector);
     mainLayout->addWidget(btnWindowProjector_);
 
@@ -141,35 +136,23 @@ void CanvasSettingsPanel::RefreshPanel() {
     }
     monitorCombo_->setCurrentIndex(selectComboIdx);
 
-    // Sync Projector Button States
+    // Sync Projector Button States (OBS Yami native style)
     bool isOutputRunning = ProjectorManager::Instance().IsFullscreenProjectorActive(canvas->id);
     if (isOutputRunning) {
         btnOutputProjector_->setText("Stop Output Projector");
-        btnOutputProjector_->setStyleSheet(
-            "QPushButton { background: #00E676; color: #000; border: 1px solid #00E676; border-radius: 3px; font-family: 'Segoe UI', sans-serif; font-size: 10px; font-weight: bold; }"
-            "QPushButton:hover { background: #00C853; color: #000; }"
-        );
+        btnOutputProjector_->setStyleSheet(kPrimaryButtonStylesheet);
     } else {
         btnOutputProjector_->setText("Start Output Projector");
-        btnOutputProjector_->setStyleSheet(
-            "QPushButton { background: #1C202A; color: #FFF; border: 1px solid #363E52; border-radius: 3px; font-family: 'Segoe UI', sans-serif; font-size: 10px; font-weight: bold; }"
-            "QPushButton:hover { background: #282E3C; border-color: #00D2FF; color: #00D2FF; }"
-        );
+        btnOutputProjector_->setStyleSheet(kButtonStylesheet);
     }
 
     bool isWindowRunning = ProjectorManager::Instance().IsWindowProjectorActive(canvas->id);
     if (isWindowRunning) {
         btnWindowProjector_->setText("Close Window Projector");
-        btnWindowProjector_->setStyleSheet(
-            "QPushButton { background: #00D2FF; color: #000; border: 1px solid #00D2FF; border-radius: 3px; font-family: 'Segoe UI', sans-serif; font-size: 10px; font-weight: bold; }"
-            "QPushButton:hover { background: #00A6CC; }"
-        );
+        btnWindowProjector_->setStyleSheet(kPrimaryButtonStylesheet);
     } else {
         btnWindowProjector_->setText("Start Window Projector");
-        btnWindowProjector_->setStyleSheet(
-            "QPushButton { background: #141720; color: #A0A0A0; border: 1px solid #282E3C; border-radius: 3px; font-family: 'Segoe UI', sans-serif; font-size: 10px; }"
-            "QPushButton:hover { background: #1C202A; color: #FFF; border-color: #363E52; }"
-        );
+        btnWindowProjector_->setStyleSheet(kButtonStylesheet);
     }
 
     updating_ = false;

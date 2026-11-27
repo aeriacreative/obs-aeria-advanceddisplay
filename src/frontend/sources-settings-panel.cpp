@@ -3,6 +3,8 @@
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QGridLayout>
+#include <algorithm>
+#include <cmath>
 
 namespace AeriaDisplay {
 
@@ -12,6 +14,7 @@ SourcesSettingsPanel::SourcesSettingsPanel(QWidget* parent) : QWidget(parent) {
 
     connect(&DisplayModel::Instance(), &DisplayModel::SelectedSourceChanged, this, &SourcesSettingsPanel::RefreshPanel);
     connect(&DisplayModel::Instance(), &DisplayModel::SourceTransformChanged, this, &SourcesSettingsPanel::RefreshPanel);
+    connect(&DisplayModel::Instance(), &DisplayModel::SourceListChanged, this, &SourcesSettingsPanel::RefreshPanel);
     connect(&DisplayModel::Instance(), &DisplayModel::TabChanged, this, &SourcesSettingsPanel::RefreshPanel);
     connect(&DisplayModel::Instance(), &DisplayModel::EditModeChanged, this, &SourcesSettingsPanel::RefreshPanel);
 }
@@ -21,29 +24,26 @@ void SourcesSettingsPanel::SetupUI() {
     mainLayout->setContentsMargins(6, 6, 6, 6);
     mainLayout->setSpacing(6);
 
-    // Title Header
     titleLabel_ = new QLabel("Sources Settings", this);
-    titleLabel_->setStyleSheet("font-family: 'Segoe UI', sans-serif; font-size: 11px; font-weight: bold; color: #FFF; background: #181B24; padding: 4px 6px; border: 1px solid #363E52; border-radius: 2px;");
+    titleLabel_->setStyleSheet(kPanelTitleStylesheet);
     mainLayout->addWidget(titleLabel_);
 
-    // Subtitle
     subTitleLabel_ = new QLabel("Settings for FRAME 1", this);
-    subTitleLabel_->setStyleSheet("font-family: 'Segoe UI', sans-serif; font-size: 10px; color: #7C88A1; padding: 0 4px;");
+    subTitleLabel_->setStyleSheet("font-family: 'Segoe UI', sans-serif; font-size: 10px; color: #9BA1AD; padding: 0 4px;");
     mainLayout->addWidget(subTitleLabel_);
 
-    // Stacked widget for Input vs Output page
     stackWidget_ = new QStackedWidget(this);
     SetupInputPage();
     SetupOutputPage();
     mainLayout->addWidget(stackWidget_, 1);
 }
 
-static QDoubleSpinBox* CreateCoordSpinBox(QWidget* parent) {
+static QDoubleSpinBox* CreateCoordSpinBox(QWidget* parent, double minVal = -10000.0, double maxVal = 20000.0) {
     auto* sp = new QDoubleSpinBox(parent);
-    sp->setRange(-10000.0, 20000.0);
+    sp->setRange(minVal, maxVal);
     sp->setDecimals(2);
     sp->setSingleStep(1.0);
-    sp->setStyleSheet("QDoubleSpinBox { background: #1C202A; color: #00D2FF; border: 1px solid #363E52; border-radius: 2px; padding: 2px 4px; font-size: 10px; font-weight: bold; }");
+    sp->setStyleSheet(kSpinBoxStylesheet);
     return sp;
 }
 
@@ -53,29 +53,31 @@ void SourcesSettingsPanel::SetupInputPage() {
     grid->setContentsMargins(0, 4, 0, 0);
     grid->setSpacing(5);
 
-    auto addRow = [&](int row, const QString& label, QDoubleSpinBox*& sp) {
+    auto addRow = [&](int row, const QString& label, QDoubleSpinBox*& sp, double minVal = -10000.0) {
         auto* lbl = new QLabel(label, inputPage_);
-        lbl->setStyleSheet("color: #E0E0E0; font-family: 'Segoe UI', sans-serif; font-size: 10px; font-weight: bold;");
+        lbl->setStyleSheet("color: #D8DCE2; font-family: 'Segoe UI', sans-serif; font-size: 10px;");
         grid->addWidget(lbl, row, 0);
-        sp = CreateCoordSpinBox(inputPage_);
+        sp = CreateCoordSpinBox(inputPage_, minVal);
         connect(sp, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, &SourcesSettingsPanel::OnInputValuesChanged);
         grid->addWidget(sp, row, 1);
     };
 
     addRow(0, "X:", spinInX_);
     addRow(1, "Y:", spinInY_);
-    addRow(2, "Left (Crop):", spinInLeft_);
-    addRow(3, "Top (Crop):", spinInTop_);
-    addRow(4, "Width:", spinInWidth_);
-    addRow(5, "Height:", spinInHeight_);
-    addRow(6, "Rotation:", spinInRotation_);
+    addRow(2, "Width:", spinInWidth_, 1.0);
+    addRow(3, "Height:", spinInHeight_, 1.0);
+    addRow(4, "Left (Crop):", spinInLeft_, 0.0);
+    addRow(5, "Top (Crop):", spinInTop_, 0.0);
+    addRow(6, "Right (Crop):", spinInRight_, 0.0);
+    addRow(7, "Bottom (Crop):", spinInBottom_, 0.0);
+    addRow(8, "Rotation:", spinInRotation_, -360.0);
     spinInRotation_->setRange(-360.0, 360.0);
     spinInRotation_->setSuffix("°");
 
     // Flip Buttons
     auto* lblFlip = new QLabel("Flip:", inputPage_);
-    lblFlip->setStyleSheet("color: #E0E0E0; font-family: 'Segoe UI', sans-serif; font-size: 10px; font-weight: bold;");
-    grid->addWidget(lblFlip, 7, 0);
+    lblFlip->setStyleSheet("color: #D8DCE2; font-family: 'Segoe UI', sans-serif; font-size: 10px;");
+    grid->addWidget(lblFlip, 9, 0);
 
     auto* flipBox = new QWidget(inputPage_);
     auto* flipLayout = new QHBoxLayout(flipBox);
@@ -85,19 +87,19 @@ void SourcesSettingsPanel::SetupInputPage() {
     btnFlipH_ = new QPushButton("⇋ H", flipBox);
     btnFlipH_->setCheckable(true);
     btnFlipH_->setCursor(Qt::PointingHandCursor);
-    btnFlipH_->setStyleSheet("QPushButton { background: #1C202A; color: #FFF; border: 1px solid #363E52; border-radius: 2px; padding: 3px 8px; font-size: 10px; font-weight: bold; } QPushButton:checked { background: #00D2FF; color: #000; }");
+    btnFlipH_->setStyleSheet(kToggleButtonStylesheet);
     connect(btnFlipH_, &QPushButton::toggled, this, &SourcesSettingsPanel::OnInputValuesChanged);
     flipLayout->addWidget(btnFlipH_);
 
     btnFlipV_ = new QPushButton("⇅ V", flipBox);
     btnFlipV_->setCheckable(true);
     btnFlipV_->setCursor(Qt::PointingHandCursor);
-    btnFlipV_->setStyleSheet("QPushButton { background: #1C202A; color: #FFF; border: 1px solid #363E52; border-radius: 2px; padding: 3px 8px; font-size: 10px; font-weight: bold; } QPushButton:checked { background: #00D2FF; color: #000; }");
+    btnFlipV_->setStyleSheet(kToggleButtonStylesheet);
     connect(btnFlipV_, &QPushButton::toggled, this, &SourcesSettingsPanel::OnInputValuesChanged);
     flipLayout->addWidget(btnFlipV_);
 
-    grid->addWidget(flipBox, 7, 1);
-    grid->setRowStretch(8, 1);
+    grid->addWidget(flipBox, 9, 1);
+    grid->setRowStretch(10, 1);
 
     stackWidget_->addWidget(inputPage_);
 }
@@ -117,7 +119,7 @@ void SourcesSettingsPanel::SetupOutputPage() {
     btnModeEditPoint_ = new QPushButton("Edit point", modeBox);
     btnModeEditPoint_->setCheckable(true);
     btnModeEditPoint_->setCursor(Qt::PointingHandCursor);
-    btnModeEditPoint_->setStyleSheet("QPushButton { background: #1C202A; color: #FFF; border: 1px solid #363E52; border-radius: 2px; padding: 4px; font-size: 10px; font-weight: bold; } QPushButton:checked { background: #00D2FF; color: #000; }");
+    btnModeEditPoint_->setStyleSheet(kToggleButtonStylesheet);
     connect(btnModeEditPoint_, &QPushButton::clicked, this, [this]() {
         DisplayModel::Instance().SetEditMode(OutputEditMode::EditPoint);
     });
@@ -126,7 +128,7 @@ void SourcesSettingsPanel::SetupOutputPage() {
     btnModeTransform_ = new QPushButton("Transform", modeBox);
     btnModeTransform_->setCheckable(true);
     btnModeTransform_->setCursor(Qt::PointingHandCursor);
-    btnModeTransform_->setStyleSheet("QPushButton { background: #1C202A; color: #FFF; border: 1px solid #363E52; border-radius: 2px; padding: 4px; font-size: 10px; font-weight: bold; } QPushButton:checked { background: #00D2FF; color: #000; }");
+    btnModeTransform_->setStyleSheet(kToggleButtonStylesheet);
     connect(btnModeTransform_, &QPushButton::clicked, this, [this]() {
         DisplayModel::Instance().SetEditMode(OutputEditMode::Transform);
     });
@@ -138,11 +140,11 @@ void SourcesSettingsPanel::SetupOutputPage() {
     auto* subGridLayout = new QHBoxLayout(subGridBox);
     subGridLayout->setContentsMargins(0, 0, 0, 0);
     auto* lblSub = new QLabel("Subdivision:", subGridBox);
-    lblSub->setStyleSheet("color: #E0E0E0; font-family: 'Segoe UI', sans-serif; font-size: 10px; font-weight: bold;");
+    lblSub->setStyleSheet("color: #D8DCE2; font-family: 'Segoe UI', sans-serif; font-size: 10px;");
     subGridLayout->addWidget(lblSub);
 
     comboSubdivision_ = new QComboBox(subGridBox);
-    comboSubdivision_->setStyleSheet("QComboBox { background: #1C202A; color: #00D2FF; border: 1px solid #363E52; border-radius: 2px; padding: 2px 6px; font-size: 10px; font-weight: bold; }");
+    comboSubdivision_->setStyleSheet(kComboBoxStylesheet);
     comboSubdivision_->addItem("1x1 (4 corners)", 1);
     comboSubdivision_->addItem("2x2 (9 points)", 2);
     comboSubdivision_->addItem("3x3 (16 points)", 3);
@@ -159,7 +161,7 @@ void SourcesSettingsPanel::SetupOutputPage() {
 
     auto addCornerRow = [&](int row, const QString& label, QDoubleSpinBox*& spX, QDoubleSpinBox*& spY) {
         auto* lbl = new QLabel(label, cornersBox);
-        lbl->setStyleSheet("color: #A0A0A0; font-family: 'Segoe UI', sans-serif; font-size: 9px; font-weight: bold;");
+        lbl->setStyleSheet("color: #9BA1AD; font-family: 'Segoe UI', sans-serif; font-size: 9px; font-weight: bold;");
         cornersGrid->addWidget(lbl, row, 0);
         spX = CreateCoordSpinBox(cornersBox);
         spY = CreateCoordSpinBox(cornersBox);
@@ -178,7 +180,7 @@ void SourcesSettingsPanel::SetupOutputPage() {
     // Reset Perspective Button
     btnResetWarp_ = new QPushButton("Reset Perspective", outputPage_);
     btnResetWarp_->setCursor(Qt::PointingHandCursor);
-    btnResetWarp_->setStyleSheet("QPushButton { background: #1C202A; color: #FF80BF; border: 1px solid #363E52; border-radius: 2px; padding: 3px; font-size: 10px; font-weight: bold; } QPushButton:hover { background: #282E3C; border-color: #FF80BF; }");
+    btnResetWarp_->setStyleSheet(kButtonStylesheet);
     connect(btnResetWarp_, &QPushButton::clicked, this, &SourcesSettingsPanel::OnResetPerspective);
     layout->addWidget(btnResetWarp_);
 
@@ -189,7 +191,7 @@ void SourcesSettingsPanel::SetupOutputPage() {
 
     auto addTrRow = [&](int row, const QString& label, QDoubleSpinBox*& sp) {
         auto* lbl = new QLabel(label, outputPage_);
-        lbl->setStyleSheet("color: #E0E0E0; font-family: 'Segoe UI', sans-serif; font-size: 10px; font-weight: bold;");
+        lbl->setStyleSheet("color: #D8DCE2; font-family: 'Segoe UI', sans-serif; font-size: 10px;");
         trGrid->addWidget(lbl, row, 0);
         sp = CreateCoordSpinBox(outputPage_);
         connect(sp, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, &SourcesSettingsPanel::OnOutputTransformChanged);
@@ -223,9 +225,14 @@ void SourcesSettingsPanel::RefreshPanel() {
         return;
     }
 
-    inputPage_->setEnabled(true);
-    outputPage_->setEnabled(true);
-    subTitleLabel_->setText(QString("Settings for %1").arg(QString::fromStdString(src->name)));
+    bool editable = !src->locked;
+    inputPage_->setEnabled(editable);
+    outputPage_->setEnabled(editable);
+    QString title = QString("Settings for %1").arg(QString::fromStdString(src->name));
+    if (src->locked) {
+        title += " (Locked)";
+    }
+    subTitleLabel_->setText(title);
 
     // Sync Page with Tab
     CanvasViewTab activeTab = DisplayModel::Instance().GetActiveTab();
@@ -234,10 +241,12 @@ void SourcesSettingsPanel::RefreshPanel() {
     // Populate Input Values
     spinInX_->setValue(src->input.x);
     spinInY_->setValue(src->input.y);
-    spinInLeft_->setValue(src->input.crop_left);
-    spinInTop_->setValue(src->input.crop_top);
     spinInWidth_->setValue(src->input.width);
     spinInHeight_->setValue(src->input.height);
+    spinInLeft_->setValue(src->input.crop_left);
+    spinInTop_->setValue(src->input.crop_top);
+    spinInRight_->setValue(src->input.crop_right);
+    spinInBottom_->setValue(src->input.crop_bottom);
     spinInRotation_->setValue(src->input.rotation);
     btnFlipH_->setChecked(src->input.flip_h);
     btnFlipV_->setChecked(src->input.flip_v);
@@ -274,15 +283,17 @@ void SourcesSettingsPanel::OnInputValuesChanged() {
     if (updating_) return;
     auto* src = DisplayModel::Instance().GetSelectedSource();
     auto* canvas = DisplayModel::Instance().GetActiveCanvas();
-    if (!src || !canvas) return;
+    if (!src || !canvas || src->locked) return;
 
     InputTransform in = src->input;
     in.x = static_cast<float>(spinInX_->value());
     in.y = static_cast<float>(spinInY_->value());
-    in.crop_left = static_cast<float>(spinInLeft_->value());
-    in.crop_top = static_cast<float>(spinInTop_->value());
     in.width = static_cast<float>(spinInWidth_->value());
     in.height = static_cast<float>(spinInHeight_->value());
+    in.crop_left = static_cast<float>(spinInLeft_->value());
+    in.crop_top = static_cast<float>(spinInTop_->value());
+    in.crop_right = static_cast<float>(spinInRight_->value());
+    in.crop_bottom = static_cast<float>(spinInBottom_->value());
     in.rotation = static_cast<float>(spinInRotation_->value());
     in.flip_h = btnFlipH_->isChecked();
     in.flip_v = btnFlipV_->isChecked();
@@ -294,7 +305,7 @@ void SourcesSettingsPanel::OnOutputCornerChanged() {
     if (updating_) return;
     auto* src = DisplayModel::Instance().GetSelectedSource();
     auto* canvas = DisplayModel::Instance().GetActiveCanvas();
-    if (!src || !canvas) return;
+    if (!src || !canvas || src->locked) return;
 
     OutputTransform out = src->output;
     out.corners[0].x = static_cast<float>(spinTL_X_->value());
@@ -306,6 +317,7 @@ void SourcesSettingsPanel::OnOutputCornerChanged() {
     out.corners[3].x = static_cast<float>(spinBL_X_->value());
     out.corners[3].y = static_cast<float>(spinBL_Y_->value());
 
+    out.UpdateDerivedTransform();
     out.RebuildGridPoints();
     DisplayModel::Instance().UpdateSourceOutput(canvas->id, src->id, out);
 }
@@ -314,7 +326,7 @@ void SourcesSettingsPanel::OnOutputTransformChanged() {
     if (updating_) return;
     auto* src = DisplayModel::Instance().GetSelectedSource();
     auto* canvas = DisplayModel::Instance().GetActiveCanvas();
-    if (!src || !canvas) return;
+    if (!src || !canvas || src->locked) return;
 
     OutputTransform out = src->output;
 
@@ -326,7 +338,6 @@ void SourcesSettingsPanel::OnOutputTransformChanged() {
     float newScaleY = static_cast<float>(spinOutScaleY_->value());
     float newRot = static_cast<float>(spinOutRotation_->value());
 
-    // Current bounding box
     float minX = out.corners[0].x;
     float maxX = minX;
     float minY = out.corners[0].y;
@@ -364,7 +375,7 @@ void SourcesSettingsPanel::OnSubdivisionChanged(int index) {
     if (updating_) return;
     auto* src = DisplayModel::Instance().GetSelectedSource();
     auto* canvas = DisplayModel::Instance().GetActiveCanvas();
-    if (!src || !canvas) return;
+    if (!src || !canvas || src->locked) return;
 
     int sub = comboSubdivision_->itemData(index).toInt();
     if (sub >= 1) {
@@ -377,7 +388,7 @@ void SourcesSettingsPanel::OnSubdivisionChanged(int index) {
 void SourcesSettingsPanel::OnResetPerspective() {
     auto* src = DisplayModel::Instance().GetSelectedSource();
     auto* canvas = DisplayModel::Instance().GetActiveCanvas();
-    if (!src || !canvas) return;
+    if (!src || !canvas || src->locked) return;
 
     src->output.ResetCorners(src->input.width, src->input.height, src->input.x, src->input.y);
     DisplayModel::Instance().UpdateSourceOutput(canvas->id, src->id, src->output);

@@ -4,6 +4,7 @@
 #include <QObject>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <vector>
 #include <string>
 
@@ -29,6 +30,11 @@ public:
 
     std::string AddCanvas(const std::string& name = "New Canvas", uint32_t width = 1920, uint32_t height = 1080);
     bool RemoveCanvas(const std::string& id);
+    bool RenameCanvas(const std::string& id, const std::string& newName);
+    std::string DuplicateCanvas(const std::string& id);
+    void CopyCanvas(const std::string& id);
+    std::string PasteCanvas();
+    bool HasCopiedCanvas() const { return copied_canvas_.has_value(); }
     bool MoveCanvas(const std::string& id, int delta); // -1 up, +1 down
     void SetCanvasSize(const std::string& id, uint32_t w, uint32_t h);
     void SetCanvasProjectorMonitor(const std::string& id, int monitorIndex);
@@ -42,7 +48,18 @@ public:
 
     std::string AddSource(const std::string& canvasId, SourceType type, const std::string& name = "", const std::string& targetName = "");
     bool RemoveSource(const std::string& canvasId, const std::string& sourceId);
+    bool RenameSource(const std::string& canvasId, const std::string& sourceId, const std::string& newName);
+    std::string DuplicateSource(const std::string& canvasId, const std::string& sourceId);
+    void CopySource(const std::string& canvasId, const std::string& sourceId);
+    std::string PasteSource(const std::string& canvasId);
+    bool HasCopiedSource() const { return copied_source_.has_value(); }
     bool MoveSource(const std::string& canvasId, const std::string& sourceId, int delta);
+
+    void SetSourceVisible(const std::string& canvasId, const std::string& sourceId, bool visible);
+    void SetSourceLocked(const std::string& canvasId, const std::string& sourceId, bool locked);
+    void ResetSourceTransform(const std::string& canvasId, const std::string& sourceId);
+    void FitSourceToCanvas(const std::string& canvasId, const std::string& sourceId, bool stretch = false);
+    void CenterSourceInCanvas(const std::string& canvasId, const std::string& sourceId);
 
     void UpdateSourceInput(const std::string& canvasId, const std::string& sourceId, const InputTransform& input);
     void UpdateSourceOutput(const std::string& canvasId, const std::string& sourceId, const OutputTransform& output);
@@ -89,6 +106,8 @@ private:
     std::vector<std::string> undo_stack_;
     std::vector<std::string> redo_stack_;
     bool is_undoing_redoing_ = false;
+    std::optional<VirtualCanvas> copied_canvas_;
+    std::optional<CanvasSource> copied_source_;
     mutable std::mutex config_mutex_;
 };
 

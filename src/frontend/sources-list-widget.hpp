@@ -20,14 +20,24 @@ public:
 private slots:
     void OnAddSourceMenu();
     void OnDeleteSource();
+    void OnRenameSource();
+    void OnDuplicateSource();
+    void OnCopySource();
+    void OnPasteSource();
+    void OnToggleVisibility();
+    void OnToggleLock();
     void OnMoveUp();
     void OnMoveDown();
     void OnItemSelectionChanged();
     void OnItemDoubleClicked(QListWidgetItem* item);
+    void OnFramesContextMenu(const QPoint& pos);
+    void OnInputsContextMenu(const QPoint& pos);
 
 private:
     void SetupUI();
+    void SetupShortcuts();
     void PopulateAddMenu(QMenu* menu);
+    void ShowContextMenuForList(QListWidget* list, const QPoint& pos);
 
     QLabel* titleLabel_ = nullptr;
     QSplitter* splitter_ = nullptr;

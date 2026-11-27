@@ -1,6 +1,8 @@
 uniform float4x4 ViewProj;
 uniform texture2d image;
-uniform row_major float4x4 inv_homography;
+uniform float4 hom_row0;
+uniform float4 hom_row1;
+uniform float4 hom_row2;
 uniform float4 uv_bounds;
 uniform float opacity;
 
@@ -33,9 +35,9 @@ VertDataOut VSDefault(VertDataIn v_in)
 float4 PSWarp(VertDataOut v_in) : TARGET
 {
 	float3 h_in = float3(v_in.screen_pos.x, v_in.screen_pos.y, 1.0);
-	float u_prime = inv_homography[0].x * h_in.x + inv_homography[0].y * h_in.y + inv_homography[0].z * h_in.z;
-	float v_prime = inv_homography[1].x * h_in.x + inv_homography[1].y * h_in.y + inv_homography[1].z * h_in.z;
-	float w_prime = inv_homography[2].x * h_in.x + inv_homography[2].y * h_in.y + inv_homography[2].z * h_in.z;
+	float u_prime = dot(hom_row0.xyz, h_in);
+	float v_prime = dot(hom_row1.xyz, h_in);
+	float w_prime = dot(hom_row2.xyz, h_in);
 
 	if (abs(w_prime) < 1e-6) {
 		return float4(0.0, 0.0, 0.0, 0.0);

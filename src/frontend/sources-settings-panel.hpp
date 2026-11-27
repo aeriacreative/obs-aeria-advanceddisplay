@@ -41,6 +41,8 @@ private:
     QDoubleSpinBox* spinInY_ = nullptr;
     QDoubleSpinBox* spinInLeft_ = nullptr;
     QDoubleSpinBox* spinInTop_ = nullptr;
+    QDoubleSpinBox* spinInRight_ = nullptr;
+    QDoubleSpinBox* spinInBottom_ = nullptr;
     QDoubleSpinBox* spinInWidth_ = nullptr;
     QDoubleSpinBox* spinInHeight_ = nullptr;
     QDoubleSpinBox* spinInRotation_ = nullptr;

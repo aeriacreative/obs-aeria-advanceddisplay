@@ -17,6 +17,7 @@ namespace {
     static gs_effect_t* s_homographyEffect = nullptr;
     static gs_effect_t* s_meshEffect = nullptr;
     static gs_texrender_t* s_fallbackTexRender = nullptr;
+    static gs_texrender_t* s_cropTexRender = nullptr;
     static std::unordered_map<std::string, obs_source_t*> s_canvasSourceMap;
     static std::mutex s_sourceMapMutex;
     static thread_local int s_renderDepth = 0;
@@ -24,7 +25,9 @@ namespace {
     static const char* kHomographyShaderSource = R"(
 uniform float4x4 ViewProj;
 uniform texture2d image;
-uniform row_major float4x4 inv_homography;
+uniform float4 hom_row0;
+uniform float4 hom_row1;
+uniform float4 hom_row2;
 uniform float4 uv_bounds;
 uniform float opacity;
 
@@ -57,9 +60,9 @@ VertDataOut VSDefault(VertDataIn v_in)
 float4 PSWarp(VertDataOut v_in) : TARGET
 {
 	float3 h_in = float3(v_in.screen_pos.x, v_in.screen_pos.y, 1.0);
-	float u_prime = inv_homography[0].x * h_in.x + inv_homography[0].y * h_in.y + inv_homography[0].z * h_in.z;
-	float v_prime = inv_homography[1].x * h_in.x + inv_homography[1].y * h_in.y + inv_homography[1].z * h_in.z;
-	float w_prime = inv_homography[2].x * h_in.x + inv_homography[2].y * h_in.y + inv_homography[2].z * h_in.z;
+	float u_prime = dot(hom_row0.xyz, h_in);
+	float v_prime = dot(hom_row1.xyz, h_in);
+	float w_prime = dot(hom_row2.xyz, h_in);
 
 	if (abs(w_prime) < 1e-6) {
 		return float4(0.0, 0.0, 0.0, 0.0);
@@ -157,23 +160,43 @@ technique Draw
 
     void LoadShaders() {
         if (!s_homographyEffect) {
+            char* errStr = nullptr;
             char* shaderPath = obs_module_file("shaders/homography_warp.effect");
             if (shaderPath) {
-                s_homographyEffect = gs_effect_create_from_file(shaderPath, nullptr);
+                s_homographyEffect = gs_effect_create_from_file(shaderPath, &errStr);
+                if (!s_homographyEffect && errStr) {
+                    blog(LOG_ERROR, "[aeria-advanceddisplay] Failed to compile homography_warp.effect: %s", errStr);
+                }
+                bfree(errStr);
+                errStr = nullptr;
                 bfree(shaderPath);
             }
             if (!s_homographyEffect) {
-                s_homographyEffect = gs_effect_create(kHomographyShaderSource, "embedded_homography", nullptr);
+                s_homographyEffect = gs_effect_create(kHomographyShaderSource, "embedded_homography", &errStr);
+                if (!s_homographyEffect && errStr) {
+                    blog(LOG_ERROR, "[aeria-advanceddisplay] Failed to compile embedded homography shader: %s", errStr);
+                }
+                bfree(errStr);
             }
         }
         if (!s_meshEffect) {
+            char* errStr = nullptr;
             char* shaderPath = obs_module_file("shaders/mesh_warp.effect");
             if (shaderPath) {
-                s_meshEffect = gs_effect_create_from_file(shaderPath, nullptr);
+                s_meshEffect = gs_effect_create_from_file(shaderPath, &errStr);
+                if (!s_meshEffect && errStr) {
+                    blog(LOG_ERROR, "[aeria-advanceddisplay] Failed to compile mesh_warp.effect: %s", errStr);
+                }
+                bfree(errStr);
+                errStr = nullptr;
                 bfree(shaderPath);
             }
             if (!s_meshEffect) {
-                s_meshEffect = gs_effect_create(kMeshShaderSource, "embedded_mesh", nullptr);
+                s_meshEffect = gs_effect_create(kMeshShaderSource, "embedded_mesh", &errStr);
+                if (!s_meshEffect && errStr) {
+                    blog(LOG_ERROR, "[aeria-advanceddisplay] Failed to compile embedded mesh shader: %s", errStr);
+                }
+                bfree(errStr);
             }
         }
     }
@@ -395,6 +418,39 @@ technique Draw
         if (srcW > 0 && srcH > 0) {
             obs_source_inc_showing(targetSource);
 
+            float cropL = std::clamp(src.input.crop_left, 0.0f, static_cast<float>(srcW) - 1.0f);
+            float cropT = std::clamp(src.input.crop_top, 0.0f, static_cast<float>(srcH) - 1.0f);
+            float cropR = std::clamp(src.input.crop_right, 0.0f, static_cast<float>(srcW) - cropL - 1.0f);
+            float cropB = std::clamp(src.input.crop_bottom, 0.0f, static_cast<float>(srcH) - cropT - 1.0f);
+            float croppedW = std::max(1.0f, static_cast<float>(srcW) - cropL - cropR);
+            float croppedH = std::max(1.0f, static_cast<float>(srcH) - cropT - cropB);
+            bool hasCrop = (cropL > 0.01f || cropT > 0.01f || cropR > 0.01f || cropB > 0.01f);
+
+            gs_texture_t* croppedTex = nullptr;
+            uint32_t cropTexW = std::max(1u, static_cast<uint32_t>(std::round(croppedW)));
+            uint32_t cropTexH = std::max(1u, static_cast<uint32_t>(std::round(croppedH)));
+
+            if (hasCrop) {
+                if (!s_cropTexRender) {
+                    s_cropTexRender = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
+                }
+                if (s_cropTexRender) {
+                    gs_texrender_reset(s_cropTexRender);
+                    if (gs_texrender_begin(s_cropTexRender, cropTexW, cropTexH)) {
+                        vec4 zero;
+                        vec4_set(&zero, 0.0f, 0.0f, 0.0f, 0.0f);
+                        gs_clear(GS_CLEAR_COLOR, &zero, 0.0f, 0);
+                        gs_ortho(cropL, cropL + croppedW, cropT, cropT + croppedH, -100.0f, 100.0f);
+                        gs_blend_state_push();
+                        gs_reset_blend_state();
+                        obs_source_video_render(targetSource);
+                        gs_blend_state_pop();
+                        gs_texrender_end(s_cropTexRender);
+                        croppedTex = gs_texrender_get_texture(s_cropTexRender);
+                    }
+                }
+            }
+
             gs_matrix_push();
 
             // Position and center-based rotation + flip matching InteractiveViewport
@@ -408,11 +464,28 @@ technique Draw
             }
             gs_matrix_translate3f(-src.input.width * 0.5f, -src.input.height * 0.5f, 0.0f);
 
-            float scaleX = src.input.width / static_cast<float>(srcW);
-            float scaleY = src.input.height / static_cast<float>(srcH);
-            gs_matrix_scale3f(scaleX, scaleY, 1.0f);
+            if (croppedTex) {
+                float scaleX = src.input.width / static_cast<float>(cropTexW);
+                float scaleY = src.input.height / static_cast<float>(cropTexH);
+                gs_matrix_scale3f(scaleX, scaleY, 1.0f);
+                gs_effect_t* defaultEffect = obs_get_base_effect(OBS_EFFECT_DEFAULT);
+                if (defaultEffect) {
+                    gs_blend_state_push();
+                    gs_blend_function_separate(GS_BLEND_ONE, GS_BLEND_INVSRCALPHA, GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
+                    gs_eparam_t* imageParam = gs_effect_get_param_by_name(defaultEffect, "image");
+                    if (imageParam) gs_effect_set_texture(imageParam, croppedTex);
+                    while (gs_effect_loop(defaultEffect, "Draw")) {
+                        gs_draw_sprite(croppedTex, 0, cropTexW, cropTexH);
+                    }
+                    gs_blend_state_pop();
+                }
+            } else {
+                float scaleX = src.input.width / static_cast<float>(srcW);
+                float scaleY = src.input.height / static_cast<float>(srcH);
+                gs_matrix_scale3f(scaleX, scaleY, 1.0f);
+                obs_source_video_render(targetSource);
+            }
 
-            obs_source_video_render(targetSource);
             gs_matrix_pop();
 
             obs_source_dec_showing(targetSource);
@@ -517,6 +590,7 @@ technique Draw
 
                 while (gs_effect_loop(effect, "Draw")) {
                     gs_render_start(true);
+                    constexpr int kMicroSteps = 6;
                     for (int r = 0; r < sub; ++r) {
                         float rowV0 = v0 + (v1 - v0) * (static_cast<float>(r) / static_cast<float>(sub));
                         float rowV1 = v0 + (v1 - v0) * (static_cast<float>(r + 1) / static_cast<float>(sub));
@@ -530,15 +604,40 @@ technique Draw
                             const Point2D& pBL = frame->output.grid_points[(r + 1) * count + c];
                             const Point2D& pBR = frame->output.grid_points[(r + 1) * count + (c + 1)];
 
-                            // Tri 1: TL -> TR -> BL
-                            gs_texcoord(colU0, rowV0, 0); gs_vertex2f(pTL.x, pTL.y);
-                            gs_texcoord(colU1, rowV0, 0); gs_vertex2f(pTR.x, pTR.y);
-                            gs_texcoord(colU0, rowV1, 0); gs_vertex2f(pBL.x, pBL.y);
+                            auto bilerpPt = [&](float lu, float lv) -> Point2D {
+                                float tx = pTL.x * (1.0f - lu) + pTR.x * lu;
+                                float ty = pTL.y * (1.0f - lu) + pTR.y * lu;
+                                float bx = pBL.x * (1.0f - lu) + pBR.x * lu;
+                                float by = pBL.y * (1.0f - lu) + pBR.y * lu;
+                                return Point2D(tx * (1.0f - lv) + bx * lv, ty * (1.0f - lv) + by * lv);
+                            };
 
-                            // Tri 2: TR -> BR -> BL
-                            gs_texcoord(colU1, rowV0, 0); gs_vertex2f(pTR.x, pTR.y);
-                            gs_texcoord(colU1, rowV1, 0); gs_vertex2f(pBR.x, pBR.y);
-                            gs_texcoord(colU0, rowV1, 0); gs_vertex2f(pBL.x, pBL.y);
+                            for (int mr = 0; mr < kMicroSteps; ++mr) {
+                                float mv0 = static_cast<float>(mr) / static_cast<float>(kMicroSteps);
+                                float mv1 = static_cast<float>(mr + 1) / static_cast<float>(kMicroSteps);
+                                float uvV0 = rowV0 + (rowV1 - rowV0) * mv0;
+                                float uvV1 = rowV0 + (rowV1 - rowV0) * mv1;
+
+                                for (int mc = 0; mc < kMicroSteps; ++mc) {
+                                    float mu0 = static_cast<float>(mc) / static_cast<float>(kMicroSteps);
+                                    float mu1 = static_cast<float>(mc + 1) / static_cast<float>(kMicroSteps);
+                                    float uvU0 = colU0 + (colU1 - colU0) * mu0;
+                                    float uvU1 = colU0 + (colU1 - colU0) * mu1;
+
+                                    Point2D qTL = bilerpPt(mu0, mv0);
+                                    Point2D qTR = bilerpPt(mu1, mv0);
+                                    Point2D qBL = bilerpPt(mu0, mv1);
+                                    Point2D qBR = bilerpPt(mu1, mv1);
+
+                                    gs_texcoord(uvU0, uvV0, 0); gs_vertex2f(qTL.x, qTL.y);
+                                    gs_texcoord(uvU1, uvV0, 0); gs_vertex2f(qTR.x, qTR.y);
+                                    gs_texcoord(uvU0, uvV1, 0); gs_vertex2f(qBL.x, qBL.y);
+
+                                    gs_texcoord(uvU1, uvV0, 0); gs_vertex2f(qTR.x, qTR.y);
+                                    gs_texcoord(uvU1, uvV1, 0); gs_vertex2f(qBR.x, qBR.y);
+                                    gs_texcoord(uvU0, uvV1, 0); gs_vertex2f(qBL.x, qBL.y);
+                                }
+                            }
                         }
                     }
                     gs_render_stop(GS_TRIS);
@@ -549,12 +648,6 @@ technique Draw
                 bool hasHomography = HomographySolver::FindInverseHomography(frame->output.corners, inW, inH, invH);
 
                 if (s_homographyEffect && hasHomography) {
-                    matrix4 shaderMat;
-                    matrix4_identity(&shaderMat);
-                    shaderMat.x.x = invH.m[0][0]; shaderMat.x.y = invH.m[0][1]; shaderMat.x.z = invH.m[0][2];
-                    shaderMat.y.x = invH.m[1][0]; shaderMat.y.y = invH.m[1][1]; shaderMat.y.z = invH.m[1][2];
-                    shaderMat.z.x = invH.m[2][0]; shaderMat.z.y = invH.m[2][1]; shaderMat.z.z = invH.m[2][2];
-
                     float minX = frame->output.corners[0].x;
                     float maxX = minX;
                     float minY = frame->output.corners[0].y;
@@ -567,17 +660,24 @@ technique Draw
                     }
 
                     gs_eparam_t* imageParam = gs_effect_get_param_by_name(s_homographyEffect, "image");
-                    gs_eparam_t* matParam = gs_effect_get_param_by_name(s_homographyEffect, "inv_homography");
+                    gs_eparam_t* r0Param = gs_effect_get_param_by_name(s_homographyEffect, "hom_row0");
+                    gs_eparam_t* r1Param = gs_effect_get_param_by_name(s_homographyEffect, "hom_row1");
+                    gs_eparam_t* r2Param = gs_effect_get_param_by_name(s_homographyEffect, "hom_row2");
                     gs_eparam_t* uvParam = gs_effect_get_param_by_name(s_homographyEffect, "uv_bounds");
                     gs_eparam_t* opParam = gs_effect_get_param_by_name(s_homographyEffect, "opacity");
 
-                    vec4 uvBounds;
+                    vec4 row0, row1, row2, uvBounds;
+                    vec4_set(&row0, invH.m[0][0], invH.m[0][1], invH.m[0][2], 0.0f);
+                    vec4_set(&row1, invH.m[1][0], invH.m[1][1], invH.m[1][2], 0.0f);
+                    vec4_set(&row2, invH.m[2][0], invH.m[2][1], invH.m[2][2], 0.0f);
                     vec4_set(&uvBounds, u0, v0, u1, v1);
 
-                    gs_effect_set_texture(imageParam, inputTex);
-                    gs_effect_set_matrix4(matParam, &shaderMat);
+                    if (imageParam) gs_effect_set_texture(imageParam, inputTex);
+                    if (r0Param) gs_effect_set_vec4(r0Param, &row0);
+                    if (r1Param) gs_effect_set_vec4(r1Param, &row1);
+                    if (r2Param) gs_effect_set_vec4(r2Param, &row2);
                     if (uvParam) gs_effect_set_vec4(uvParam, &uvBounds);
-                    gs_effect_set_float(opParam, frame->input.opacity);
+                    if (opParam) gs_effect_set_float(opParam, frame->input.opacity);
 
                     while (gs_effect_loop(s_homographyEffect, "Draw")) {
                         gs_render_start(true);
@@ -671,6 +771,10 @@ void CanvasSourceObs::Shutdown() {
     }
 
     obs_enter_graphics();
+    if (s_cropTexRender) {
+        gs_texrender_destroy(s_cropTexRender);
+        s_cropTexRender = nullptr;
+    }
     if (s_fallbackTexRender) {
         gs_texrender_destroy(s_fallbackTexRender);
         s_fallbackTexRender = nullptr;

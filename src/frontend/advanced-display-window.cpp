@@ -25,7 +25,8 @@ AdvancedDisplayWindow::AdvancedDisplayWindow(QWidget* parent)
     setSizeGripEnabled(true);
     setMinimumSize(850, 520);
     resize(1240, 780);
-    setStyleSheet("background: #121418; color: #FFFFFF; font-family: 'Segoe UI', sans-serif;");
+    setStyleSheet(QString("QDialog { background: %1; color: %2; font-family: 'Segoe UI', sans-serif; }")
+                      .arg(kColorBgDark, kColorTextBright));
 
     SetupUI();
     UpdateTabAndModeUI();
@@ -40,6 +41,13 @@ AdvancedDisplayWindow::AdvancedDisplayWindow(QWidget* parent)
         btnUndo_->setEnabled(DisplayModel::Instance().CanUndo());
         btnRedo_->setEnabled(DisplayModel::Instance().CanRedo());
     });
+    connect(&DisplayModel::Instance(), &DisplayModel::ConfigChanged, this, [this]() {
+        btnSnap_->SetActive(DisplayModel::Instance().IsSnappingEnabled());
+        btnUndo_->setEnabled(DisplayModel::Instance().CanUndo());
+        btnRedo_->setEnabled(DisplayModel::Instance().CanRedo());
+        UpdateTabAndModeUI();
+        if (isVisible()) SyncActiveSources();
+    });
     connect(viewport_, &InteractiveViewport::ZoomChanged, this, [this](float z) {
         lblZoom_->setText(QString("%1%").arg(static_cast<int>(z * 100)));
     });
@@ -53,6 +61,9 @@ AdvancedDisplayWindow::AdvancedDisplayWindow(QWidget* parent)
 
 void AdvancedDisplayWindow::ShowEditor() {
     backup_config_json_ = DisplaySerializer::SaveToJsonString(DisplayModel::Instance().GetConfig());
+    btnSnap_->SetActive(DisplayModel::Instance().IsSnappingEnabled());
+    btnUndo_->setEnabled(DisplayModel::Instance().CanUndo());
+    btnRedo_->setEnabled(DisplayModel::Instance().CanRedo());
     show();
     raise();
     activateWindow();
@@ -100,13 +111,13 @@ void AdvancedDisplayWindow::SetupUI() {
 
     // ─── Main 3-Column Splitter ──────────────────────────────────────────────
     auto* splitter = new QSplitter(Qt::Horizontal, this);
-    splitter->setHandleWidth(6);
-    splitter->setStyleSheet("QSplitter::handle { background: #282E3C; } QSplitter::handle:hover { background: #00D2FF; }");
+    splitter->setHandleWidth(5);
+    splitter->setStyleSheet(kSplitterStylesheet);
 
     // ─── 1. Left Column (Virtual Canvas & Canvas Sources - Resizable Vertical Splitter) ────
     auto* leftSplitter = new QSplitter(Qt::Vertical, splitter);
-    leftSplitter->setHandleWidth(6);
-    leftSplitter->setStyleSheet("QSplitter::handle { background: #282E3C; } QSplitter::handle:hover { background: #00D2FF; }");
+    leftSplitter->setHandleWidth(5);
+    leftSplitter->setStyleSheet(kSplitterStylesheet);
     leftSplitter->setMinimumWidth(180);
 
     canvasList_ = new CanvasListWidget(leftSplitter);
@@ -136,7 +147,8 @@ void AdvancedDisplayWindow::SetupUI() {
     btnTabInput_->setCheckable(true);
     btnTabInput_->setCursor(Qt::PointingHandCursor);
     btnTabInput_->setMinimumWidth(110);
-    btnTabInput_->setFixedHeight(28);
+    btnTabInput_->setFixedHeight(26);
+    btnTabInput_->setStyleSheet(kToggleButtonStylesheet);
     connect(btnTabInput_, &QPushButton::clicked, this, &AdvancedDisplayWindow::OnTabInputClicked);
     topCenterLayout->addWidget(btnTabInput_);
 
@@ -144,7 +156,8 @@ void AdvancedDisplayWindow::SetupUI() {
     btnTabOutput_->setCheckable(true);
     btnTabOutput_->setCursor(Qt::PointingHandCursor);
     btnTabOutput_->setMinimumWidth(110);
-    btnTabOutput_->setFixedHeight(28);
+    btnTabOutput_->setFixedHeight(26);
+    btnTabOutput_->setStyleSheet(kToggleButtonStylesheet);
     connect(btnTabOutput_, &QPushButton::clicked, this, &AdvancedDisplayWindow::OnTabOutputClicked);
     topCenterLayout->addWidget(btnTabOutput_);
 
@@ -155,7 +168,7 @@ void AdvancedDisplayWindow::SetupUI() {
     btnModeEditPoint_->setCheckable(true);
     btnModeEditPoint_->setCursor(Qt::PointingHandCursor);
     btnModeEditPoint_->setFixedHeight(24);
-    btnModeEditPoint_->setStyleSheet("QPushButton { background: #1C202A; color: #FFF; border: 1px solid #363E52; border-radius: 2px; padding: 2px 10px; font-size: 10px; font-weight: bold; } QPushButton:checked { background: #00D2FF; color: #000; }");
+    btnModeEditPoint_->setStyleSheet(kToggleButtonStylesheet);
     connect(btnModeEditPoint_, &QPushButton::clicked, this, &AdvancedDisplayWindow::OnEditPointClicked);
     topCenterLayout->addWidget(btnModeEditPoint_);
 
@@ -163,7 +176,7 @@ void AdvancedDisplayWindow::SetupUI() {
     btnModeTransform_->setCheckable(true);
     btnModeTransform_->setCursor(Qt::PointingHandCursor);
     btnModeTransform_->setFixedHeight(24);
-    btnModeTransform_->setStyleSheet("QPushButton { background: #1C202A; color: #FFF; border: 1px solid #363E52; border-radius: 2px; padding: 2px 10px; font-size: 10px; font-weight: bold; } QPushButton:checked { background: #00D2FF; color: #000; }");
+    btnModeTransform_->setStyleSheet(kToggleButtonStylesheet);
     connect(btnModeTransform_, &QPushButton::clicked, this, &AdvancedDisplayWindow::OnTransformClicked);
     topCenterLayout->addWidget(btnModeTransform_);
 
@@ -181,30 +194,36 @@ void AdvancedDisplayWindow::SetupUI() {
     bottomToolLayout->setContentsMargins(0, 0, 0, 0);
     bottomToolLayout->setSpacing(6);
 
+    const QString kZoomBtnStyle =
+        "QPushButton { background: #2C303A; color: #E6E8EC; border: 1px solid #3A3F4B; border-radius: 3px; font-weight: bold; padding: 0px; }"
+        "QPushButton:hover { background: #373C48; border-color: #4D5466; }";
+
     // Zoom controls: [-] [ 33% ] [+]
     btnZoomOut_ = new QPushButton("−", bottomToolBar);
     btnZoomOut_->setFixedSize(24, 24);
     btnZoomOut_->setCursor(Qt::PointingHandCursor);
-    btnZoomOut_->setStyleSheet("QPushButton { background: #1C202A; color: #FFF; border: 1px solid #363E52; border-radius: 2px; font-weight: bold; } QPushButton:hover { background: #282E3C; }");
+    btnZoomOut_->setStyleSheet(kZoomBtnStyle);
     connect(btnZoomOut_, &QPushButton::clicked, this, &AdvancedDisplayWindow::OnZoomOut);
     bottomToolLayout->addWidget(btnZoomOut_);
 
     lblZoom_ = new QLabel("100%", bottomToolBar);
-    lblZoom_->setFixedWidth(42);
+    lblZoom_->setFixedWidth(44);
+    lblZoom_->setFixedHeight(24);
     lblZoom_->setAlignment(Qt::AlignCenter);
-    lblZoom_->setStyleSheet("background: #181B24; color: #00D2FF; border: 1px solid #363E52; border-radius: 2px; font-size: 10px; font-weight: bold; padding: 2px;");
+    lblZoom_->setStyleSheet("background: #1E2128; color: #E6E8EC; border: 1px solid #3A3F4B; border-radius: 3px; font-size: 10px; font-weight: bold; padding: 2px;");
     bottomToolLayout->addWidget(lblZoom_);
 
     btnZoomIn_ = new QPushButton("+", bottomToolBar);
     btnZoomIn_->setFixedSize(24, 24);
     btnZoomIn_->setCursor(Qt::PointingHandCursor);
-    btnZoomIn_->setStyleSheet("QPushButton { background: #1C202A; color: #FFF; border: 1px solid #363E52; border-radius: 2px; font-weight: bold; } QPushButton:hover { background: #282E3C; }");
+    btnZoomIn_->setStyleSheet(kZoomBtnStyle);
     connect(btnZoomIn_, &QPushButton::clicked, this, &AdvancedDisplayWindow::OnZoomIn);
     bottomToolLayout->addWidget(btnZoomIn_);
 
     comboScalePreset_ = new QComboBox(bottomToolBar);
-    comboScalePreset_->setStyleSheet("QComboBox { background: #1C202A; color: #FFF; border: 1px solid #363E52; border-radius: 2px; padding: 2px 6px; font-size: 10px; }");
-    comboScalePreset_->addItem("Scaled (Fit)", "fit");
+    comboScalePreset_->setFixedHeight(24);
+    comboScalePreset_->setStyleSheet(kComboBoxStylesheet);
+    comboScalePreset_->addItem("Scale to Window", "fit");
     comboScalePreset_->addItem("50%", "50%");
     comboScalePreset_->addItem("100%", "100%");
     comboScalePreset_->addItem("200%", "200%");
@@ -213,7 +232,7 @@ void AdvancedDisplayWindow::SetupUI() {
 
     // Snap, Hand, Undo, Redo, Config
     btnSnap_ = new MiniIconButton(MiniIconButton::IconType::Snap, bottomToolBar);
-    btnSnap_->setToolTip("Toggle Snapping");
+    btnSnap_->setToolTip("Toggle Snapping (Hold Ctrl while dragging to disable temporarily)");
     btnSnap_->SetActive(DisplayModel::Instance().IsSnappingEnabled());
     connect(btnSnap_, &QPushButton::clicked, this, &AdvancedDisplayWindow::OnToggleSnap);
     bottomToolLayout->addWidget(btnSnap_);
@@ -244,17 +263,14 @@ void AdvancedDisplayWindow::SetupUI() {
     btnCancel_ = new QPushButton("Cancel", bottomToolBar);
     btnCancel_->setCursor(Qt::PointingHandCursor);
     btnCancel_->setFixedHeight(24);
-    btnCancel_->setStyleSheet("QPushButton { background: #1C202A; color: #A0A0A0; border: 1px solid #363E52; border-radius: 3px; padding: 2px 14px; font-size: 10px; } QPushButton:hover { background: #282E3C; color: #FFF; }");
+    btnCancel_->setStyleSheet(kButtonStylesheet);
     connect(btnCancel_, &QPushButton::clicked, this, &AdvancedDisplayWindow::OnCancel);
     bottomToolLayout->addWidget(btnCancel_);
 
     btnSaveClose_ = new QPushButton("Save & Close", bottomToolBar);
     btnSaveClose_->setCursor(Qt::PointingHandCursor);
     btnSaveClose_->setFixedHeight(24);
-    btnSaveClose_->setStyleSheet(
-        "QPushButton { background: #00D2FF; color: #000; border: 1px solid #00D2FF; border-radius: 3px; padding: 2px 16px; font-size: 10px; font-weight: bold; }"
-        "QPushButton:hover { background: #00E5FF; }"
-    );
+    btnSaveClose_->setStyleSheet(kPrimaryButtonStylesheet);
     connect(btnSaveClose_, &QPushButton::clicked, this, &AdvancedDisplayWindow::OnSaveAndClose);
     bottomToolLayout->addWidget(btnSaveClose_);
 
@@ -262,7 +278,7 @@ void AdvancedDisplayWindow::SetupUI() {
 
     // Clickable Credit Link at the very bottom center
     auto* creditLabel = new QLabel(
-        "<a href='https://github.com/aeriacreative' style='color:#555F73; text-decoration:none; font-size:10px; font-weight:bold;'>"
+        "<a href='https://github.com/aeriacreative' style='color:#6D7484; text-decoration:none; font-size:10px; font-weight:bold;'>"
         "Aeria Advanced Display (github.com/aeriacreative)</a>",
         centerCol
     );
@@ -275,8 +291,8 @@ void AdvancedDisplayWindow::SetupUI() {
 
     // ─── 3. Right Column (Canvas Settings & Sources Settings - Resizable Vertical Splitter) ────
     auto* rightSplitter = new QSplitter(Qt::Vertical, splitter);
-    rightSplitter->setHandleWidth(6);
-    rightSplitter->setStyleSheet("QSplitter::handle { background: #282E3C; } QSplitter::handle:hover { background: #00D2FF; }");
+    rightSplitter->setHandleWidth(5);
+    rightSplitter->setStyleSheet(kSplitterStylesheet);
     rightSplitter->setMinimumWidth(200);
 
     canvasSettings_ = new CanvasSettingsPanel(rightSplitter);
@@ -303,17 +319,13 @@ void AdvancedDisplayWindow::UpdateTabAndModeUI() {
 
     if (tab == CanvasViewTab::Input) {
         btnTabInput_->setChecked(true);
-        btnTabInput_->setStyleSheet("QPushButton { background: #00D2FF; color: #000; border: 1px solid #00D2FF; border-radius: 2px; font-weight: bold; font-size: 11px; }");
         btnTabOutput_->setChecked(false);
-        btnTabOutput_->setStyleSheet("QPushButton { background: #1C202A; color: #A0A0A0; border: 1px solid #363E52; border-radius: 2px; font-weight: bold; font-size: 11px; }");
 
         btnModeEditPoint_->setVisible(false);
         btnModeTransform_->setVisible(false);
     } else {
         btnTabInput_->setChecked(false);
-        btnTabInput_->setStyleSheet("QPushButton { background: #1C202A; color: #A0A0A0; border: 1px solid #363E52; border-radius: 2px; font-weight: bold; font-size: 11px; }");
         btnTabOutput_->setChecked(true);
-        btnTabOutput_->setStyleSheet("QPushButton { background: #00D2FF; color: #000; border: 1px solid #00D2FF; border-radius: 2px; font-weight: bold; font-size: 11px; }");
 
         btnModeEditPoint_->setVisible(true);
         btnModeTransform_->setVisible(true);

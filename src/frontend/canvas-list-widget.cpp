@@ -4,15 +4,20 @@
 #include <QHBoxLayout>
 #include <QInputDialog>
 #include <QMessageBox>
+#include <QMenu>
+#include <QShortcut>
+#include <QKeySequence>
 
 namespace AeriaDisplay {
 
 CanvasListWidget::CanvasListWidget(QWidget* parent) : QWidget(parent) {
     SetupUI();
+    SetupShortcuts();
     RefreshList();
 
     connect(&DisplayModel::Instance(), &DisplayModel::CanvasListChanged, this, &CanvasListWidget::RefreshList);
     connect(&DisplayModel::Instance(), &DisplayModel::ActiveCanvasChanged, this, &CanvasListWidget::RefreshList);
+    connect(&DisplayModel::Instance(), &DisplayModel::ConfigChanged, this, &CanvasListWidget::RefreshList);
 }
 
 void CanvasListWidget::SetupUI() {
@@ -22,19 +27,16 @@ void CanvasListWidget::SetupUI() {
 
     // Title Header
     titleLabel_ = new QLabel("Virtual Canvas", this);
-    titleLabel_->setStyleSheet("font-family: 'Segoe UI', sans-serif; font-size: 11px; font-weight: bold; color: #FFF; background: #181B24; padding: 4px 6px; border: 1px solid #363E52; border-radius: 2px;");
+    titleLabel_->setStyleSheet(kPanelTitleStylesheet);
     mainLayout->addWidget(titleLabel_);
 
     // List Widget
     listWidget_ = new QListWidget(this);
-    listWidget_->setStyleSheet(
-        "QListWidget { background: #1C202A; color: #E0E0E0; border: 1px solid #363E52; border-radius: 2px; font-family: 'Segoe UI', sans-serif; font-size: 11px; padding: 2px; }"
-        "QListWidget::item { padding: 4px 8px; border-radius: 2px; margin-bottom: 2px; }"
-        "QListWidget::item:hover { background: #282E3C; }"
-        "QListWidget::item:selected { background: #00D2FF; color: #000; font-weight: bold; }"
-    );
+    listWidget_->setStyleSheet(kListStylesheet);
+    listWidget_->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(listWidget_, &QListWidget::itemSelectionChanged, this, &CanvasListWidget::OnItemSelectionChanged);
     connect(listWidget_, &QListWidget::itemDoubleClicked, this, &CanvasListWidget::OnItemDoubleClicked);
+    connect(listWidget_, &QListWidget::customContextMenuRequested, this, &CanvasListWidget::OnContextMenu);
     mainLayout->addWidget(listWidget_, 1);
 
     // Bottom Action Bar (+, trash, up, down)
@@ -98,7 +100,27 @@ void CanvasListWidget::OnItemSelectionChanged() {
     }
 }
 
+void CanvasListWidget::SetupShortcuts() {
+    auto bindKey = [this](const QKeySequence& seq, auto slot) {
+        auto* sc = new QShortcut(seq, listWidget_);
+        sc->setContext(Qt::WidgetWithChildrenShortcut);
+        connect(sc, &QShortcut::activated, this, slot);
+    };
+    bindKey(QKeySequence(Qt::Key_F2), &CanvasListWidget::OnRenameCanvas);
+    bindKey(QKeySequence(Qt::Key_Delete), &CanvasListWidget::OnDeleteCanvas);
+    bindKey(QKeySequence(QKeySequence::Copy), &CanvasListWidget::OnCopyCanvas);
+    bindKey(QKeySequence(QKeySequence::Paste), &CanvasListWidget::OnPasteCanvas);
+    bindKey(QKeySequence("Ctrl+D"), &CanvasListWidget::OnDuplicateCanvas);
+}
+
 void CanvasListWidget::OnItemDoubleClicked(QListWidgetItem* item) {
+    if (!item) return;
+    listWidget_->setCurrentItem(item);
+    OnRenameCanvas();
+}
+
+void CanvasListWidget::OnRenameCanvas() {
+    auto* item = listWidget_->currentItem();
     if (!item) return;
     std::string cid = item->data(Qt::UserRole).toString().toStdString();
     auto* canvas = DisplayModel::Instance().GetCanvasById(cid);
@@ -108,10 +130,71 @@ void CanvasListWidget::OnItemDoubleClicked(QListWidgetItem* item) {
     QString newName = QInputDialog::getText(this, "Rename Canvas", "Canvas Name:",
                                            QLineEdit::Normal, QString::fromStdString(canvas->name), &ok);
     if (ok && !newName.trimmed().isEmpty()) {
-        canvas->name = newName.trimmed().toStdString();
-        item->setText(newName.trimmed());
-        emit DisplayModel::Instance().CanvasListChanged();
+        DisplayModel::Instance().RenameCanvas(cid, newName.trimmed().toStdString());
     }
+}
+
+void CanvasListWidget::OnDuplicateCanvas() {
+    auto* item = listWidget_->currentItem();
+    if (!item) return;
+    std::string cid = item->data(Qt::UserRole).toString().toStdString();
+    DisplayModel::Instance().DuplicateCanvas(cid);
+}
+
+void CanvasListWidget::OnCopyCanvas() {
+    auto* item = listWidget_->currentItem();
+    if (!item) return;
+    std::string cid = item->data(Qt::UserRole).toString().toStdString();
+    DisplayModel::Instance().CopyCanvas(cid);
+}
+
+void CanvasListWidget::OnPasteCanvas() {
+    if (DisplayModel::Instance().HasCopiedCanvas()) {
+        DisplayModel::Instance().PasteCanvas();
+    }
+}
+
+void CanvasListWidget::OnContextMenu(const QPoint& pos) {
+    auto* item = listWidget_->itemAt(pos);
+    if (item) {
+        listWidget_->setCurrentItem(item);
+    }
+
+    QMenu menu(this);
+    menu.setStyleSheet(kMenuStylesheet);
+
+    menu.addAction("Add...", this, &CanvasListWidget::OnAddCanvas);
+    menu.addSeparator();
+
+    bool hasItem = (item != nullptr);
+    QAction* actRename = menu.addAction("Rename (F2)", this, &CanvasListWidget::OnRenameCanvas);
+    actRename->setEnabled(hasItem);
+
+    QAction* actDup = menu.addAction("Duplicate (Ctrl+D)", this, &CanvasListWidget::OnDuplicateCanvas);
+    actDup->setEnabled(hasItem);
+
+    QAction* actCopy = menu.addAction("Copy (Ctrl+C)", this, &CanvasListWidget::OnCopyCanvas);
+    actCopy->setEnabled(hasItem);
+
+    QAction* actPaste = menu.addAction("Paste (Ctrl+V)", this, &CanvasListWidget::OnPasteCanvas);
+    actPaste->setEnabled(DisplayModel::Instance().HasCopiedCanvas());
+
+    menu.addSeparator();
+
+    int row = item ? listWidget_->row(item) : -1;
+    auto* orderMenu = menu.addMenu("Order");
+    orderMenu->setStyleSheet(kMenuStylesheet);
+    QAction* actUp = orderMenu->addAction("Move Up", this, &CanvasListWidget::OnMoveUp);
+    QAction* actDown = orderMenu->addAction("Move Down", this, &CanvasListWidget::OnMoveDown);
+    actUp->setEnabled(hasItem && row > 0);
+    actDown->setEnabled(hasItem && row >= 0 && row + 1 < listWidget_->count());
+
+    menu.addSeparator();
+    bool canDelete = hasItem && (DisplayModel::Instance().GetConfig().canvases.size() > 1);
+    QAction* actDel = menu.addAction("Remove (Del)", this, &CanvasListWidget::OnDeleteCanvas);
+    actDel->setEnabled(canDelete);
+
+    menu.exec(listWidget_->viewport()->mapToGlobal(pos));
 }
 
 void CanvasListWidget::OnAddCanvas() {
