@@ -4,6 +4,7 @@
 #include <QListWidget>
 #include <QLabel>
 #include <QSplitter>
+#include <QEvent>
 #include "style-constants.hpp"
 
 namespace AeriaDisplay {
@@ -16,6 +17,9 @@ public:
     ~SourcesListWidget() override = default;
 
     void RefreshList();
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
 
 private slots:
     void OnAddSourceMenu();

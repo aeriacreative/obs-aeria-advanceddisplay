@@ -251,6 +251,10 @@ void SourcesSettingsPanel::RefreshPanel() {
     inputPage_->setEnabled(editable);
     outputPage_->setEnabled(editable);
     QString title = QString("Settings for %1").arg(QString::fromStdString(src->name));
+    const auto& selIds = DisplayModel::Instance().GetSelectedSourceIds();
+    if (selIds.size() > 1) {
+        title += QString(" (+%1 selected)").arg(static_cast<int>(selIds.size()) - 1);
+    }
     if (src->locked) {
         title += " (Locked)";
     }

@@ -196,9 +196,26 @@ void CanvasListWidget::OnContextMenu(const QPoint& pos) {
 }
 
 void CanvasListWidget::OnAddCanvas() {
+    const auto& config = DisplayModel::Instance().GetConfig();
+    auto nameExists = [&config](const std::string& candidate) {
+        for (const auto& c : config.canvases) {
+            if (c.name == candidate) return true;
+        }
+        return false;
+    };
+
+    std::string defaultName = "New Canvas";
+    if (nameExists(defaultName)) {
+        int idx = 2;
+        while (nameExists("New Canvas " + std::to_string(idx))) {
+            ++idx;
+        }
+        defaultName = "New Canvas " + std::to_string(idx);
+    }
+
     bool ok = false;
     QString name = QInputDialog::getText(this, "New Virtual Canvas", "Enter canvas name:",
-                                       QLineEdit::Normal, "Canvas Baru", &ok);
+                                       QLineEdit::Normal, QString::fromStdString(defaultName), &ok);
     if (ok && !name.trimmed().isEmpty()) {
         DisplayModel::Instance().AddCanvas(name.trimmed().toStdString());
     }

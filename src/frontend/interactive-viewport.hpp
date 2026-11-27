@@ -2,12 +2,15 @@
 
 #include <QWidget>
 #include <QPointF>
+#include <QRectF>
 #include <QColor>
 #include <QPixmap>
 #include <QPointer>
 #include <mutex>
+#include <set>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 #include <obs.h>
 #include "core/display-types.hpp"
@@ -63,8 +66,8 @@ private:
         Pan,
         MoveSource,
         ResizeHandle,
-        MoveCornerPin,
-        MoveGridPoint
+        MovePoints,
+        MarqueeSelect
     };
 
     enum class HandleType {
@@ -78,8 +81,15 @@ private:
         float panY = 0.0f;
         float dpr = 1.0f;
         std::string selectedId;
+        std::vector<std::string> selectedIds;
+        std::vector<int> selectedCorners;
+        std::vector<int> selectedGridPts;
+        int activePin = -1;
+        int activeGrid = -1;
+        bool marqueeActive = false;
+        QRectF marqueeRect;
         CanvasViewTab activeTab = CanvasViewTab::Input;
-        OutputEditMode editMode = OutputEditMode::EditPoint;
+        OutputEditMode editMode = OutputEditMode::Transform;
         bool snapEnabled = true;
         std::vector<float> snapX;
         std::vector<float> snapY;
@@ -142,6 +152,7 @@ private:
     int active_pin_index_ = -1;
     int active_grid_index_ = -1;
     bool drag_undo_pushed_ = false;
+    bool drag_moved_ = false;
     QPointF drag_start_widget_;
     QPointF drag_start_canvas_;
     QPointF drag_rotate_center_;
@@ -149,6 +160,25 @@ private:
 
     InputTransform orig_input_;
     OutputTransform orig_output_;
+    std::vector<std::pair<std::string, InputTransform>> orig_multi_inputs_;
+    std::vector<std::pair<std::string, OutputTransform>> orig_multi_outputs_;
+    QRectF orig_group_bbox_;
+
+    std::string last_point_source_id_;
+    std::set<int> selected_corner_indices_;
+    std::set<int> selected_grid_indices_;
+
+    bool marquee_active_ = false;
+    bool marquee_additive_ = false;
+    bool marquee_toggle_ = false;
+    QRectF marquee_rect_canvas_;
+    std::vector<std::string> marquee_orig_ids_;
+    std::set<int> marquee_orig_corners_;
+    std::set<int> marquee_orig_grid_;
+
+    std::string pending_click_deselect_id_;
+    int pending_click_deselect_corner_ = -1;
+    int pending_click_deselect_grid_ = -1;
 
     std::vector<float> active_snap_x_;
     std::vector<float> active_snap_y_;

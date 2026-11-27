@@ -121,12 +121,79 @@ namespace {
         croppedH = std::max(1.0f, nativeH - cropT - cropB);
     }
 
+    QPolygonF InputSourcePolygon(const InputTransform& in) {
+        float cx = in.x + in.width * 0.5f;
+        float cy = in.y + in.height * 0.5f;
+        float hw = in.width * 0.5f;
+        float hh = in.height * 0.5f;
+        QPolygonF poly;
+        const QPointF locals[4] = {{-hw, -hh}, {hw, -hh}, {hw, hh}, {-hw, hh}};
+        for (const auto& lp : locals) {
+            poly << (RotateVec(lp, in.rotation) + QPointF(cx, cy));
+        }
+        return poly;
+    }
+
+    QRectF InputSourceBoundingRect(const InputTransform& in) {
+        if (std::fabs(in.rotation) < 0.01f) {
+            return QRectF(in.x, in.y, in.width, in.height);
+        }
+        return InputSourcePolygon(in).boundingRect();
+    }
+
+    QPolygonF FrameOutputPolygon(const OutputTransform& out) {
+        QPolygonF poly;
+        for (int i = 0; i < 4; ++i) {
+            poly << QPointF(out.corners[i].x, out.corners[i].y);
+        }
+        return poly;
+    }
+
+    bool IsIdInList(const std::vector<std::string>& ids, const std::string& id) {
+        return std::find(ids.begin(), ids.end(), id) != ids.end();
+    }
+
+    bool ComputeInputGroupBBox(const VirtualCanvas& canvas,
+                               const std::vector<std::string>& ids,
+                               bool unlockedOnly,
+                               QRectF& outRect,
+                               bool& outAllowRotate) {
+        bool any = false;
+        outAllowRotate = true;
+        QRectF united;
+        for (const auto& s : canvas.sources) {
+            if (!s.visible || (unlockedOnly && s.locked) || !IsIdInList(ids, s.id)) continue;
+            if (IsFrameType(s.type)) outAllowRotate = false;
+            QRectF br = InputSourceBoundingRect(s.input);
+            united = any ? united.united(br) : br;
+            any = true;
+        }
+        if (any) outRect = united;
+        return any;
+    }
+
+    bool ComputeOutputGroupBBox(const VirtualCanvas& canvas,
+                                const std::vector<std::string>& ids,
+                                bool unlockedOnly,
+                                QRectF& outRect) {
+        bool any = false;
+        QRectF united;
+        for (const auto& s : canvas.sources) {
+            if (!s.visible || !IsFrameType(s.type) || (unlockedOnly && s.locked) || !IsIdInList(ids, s.id)) continue;
+            QRectF br = FrameOutputPolygon(s.output).boundingRect();
+            united = any ? united.united(br) : br;
+            any = true;
+        }
+        if (any) outRect = united;
+        return any;
+    }
+
     struct SnapTargets {
         std::vector<float> x;
         std::vector<float> y;
     };
 
-    SnapTargets CollectSnapTargets(VirtualCanvas* canvas, CanvasViewTab tab, const std::string& excludeId) {
+    SnapTargets CollectSnapTargets(VirtualCanvas* canvas, CanvasViewTab tab, const std::set<std::string>& excludeIds) {
         SnapTargets t;
         if (!canvas) return t;
 
@@ -136,7 +203,7 @@ namespace {
         t.y = {0.0f, ch * 0.5f, ch};
 
         for (const auto& s : canvas->sources) {
-            if (s.id == excludeId || !s.visible) continue;
+            if (excludeIds.count(s.id) || !s.visible) continue;
             if (tab == CanvasViewTab::Input) {
                 t.x.push_back(s.input.x);
                 t.x.push_back(s.input.x + s.input.width * 0.5f);
@@ -327,7 +394,8 @@ namespace {
                                 bool allowRotate,
                                 float pxToCanvas,
                                 const QColor& selectRed,
-                                const QColor& cropGreen) {
+                                const QColor& cropGreen,
+                                bool showHandles = true) {
         float cropL = cropInfo ? (cropInfo->flip_h ? cropInfo->crop_right : cropInfo->crop_left) : 0.0f;
         float cropR = cropInfo ? (cropInfo->flip_h ? cropInfo->crop_left : cropInfo->crop_right) : 0.0f;
         float cropT = cropInfo ? (cropInfo->flip_v ? cropInfo->crop_bottom : cropInfo->crop_top) : 0.0f;
@@ -358,7 +426,7 @@ namespace {
         drawEdge(rect.bottomRight(), rect.bottomLeft(), cropB > 0.5f);
         drawEdge(rect.bottomLeft(), rect.topLeft(), cropL > 0.5f);
 
-        if (locked) return;
+        if (locked || !showHandles) return;
 
         float hs = 7.0f * pxToCanvas;
         float bdr = 1.0f * pxToCanvas;
@@ -403,6 +471,9 @@ InteractiveViewport::InteractiveViewport(QWidget* parent) : QWidget(parent) {
     SyncRenderState();
 
     connect(&DisplayModel::Instance(), &DisplayModel::ActiveCanvasChanged, this, [this](const std::string&) {
+        selected_corner_indices_.clear();
+        selected_grid_indices_.clear();
+        last_point_source_id_.clear();
         ZoomFit();
         SyncRenderState();
     });
@@ -416,12 +487,21 @@ InteractiveViewport::InteractiveViewport(QWidget* parent) : QWidget(parent) {
         SyncRenderState();
     });
     connect(&DisplayModel::Instance(), &DisplayModel::TabChanged, this, [this](CanvasViewTab) {
+        selected_corner_indices_.clear();
+        selected_grid_indices_.clear();
         SyncRenderState();
     });
     connect(&DisplayModel::Instance(), &DisplayModel::EditModeChanged, this, [this](OutputEditMode) {
+        selected_corner_indices_.clear();
+        selected_grid_indices_.clear();
         SyncRenderState();
     });
-    connect(&DisplayModel::Instance(), &DisplayModel::SelectedSourceChanged, this, [this](const std::string&) {
+    connect(&DisplayModel::Instance(), &DisplayModel::SelectedSourceChanged, this, [this](const std::string& sid) {
+        if (sid != last_point_source_id_) {
+            selected_corner_indices_.clear();
+            selected_grid_indices_.clear();
+            last_point_source_id_ = sid;
+        }
         SyncRenderState();
     });
 }
@@ -580,6 +660,16 @@ void InteractiveViewport::SyncRenderState() {
         render_state_.panY = static_cast<float>(pan_offset_.y());
         render_state_.dpr = static_cast<float>(std::max(1.0, devicePixelRatioF()));
         render_state_.selectedId = DisplayModel::Instance().GetSelectedSourceId();
+        render_state_.selectedIds = DisplayModel::Instance().GetSelectedSourceIds();
+        if (render_state_.selectedIds.empty() && !render_state_.selectedId.empty()) {
+            render_state_.selectedIds.push_back(render_state_.selectedId);
+        }
+        render_state_.selectedCorners.assign(selected_corner_indices_.begin(), selected_corner_indices_.end());
+        render_state_.selectedGridPts.assign(selected_grid_indices_.begin(), selected_grid_indices_.end());
+        render_state_.activePin = active_pin_index_;
+        render_state_.activeGrid = active_grid_index_;
+        render_state_.marqueeActive = marquee_active_;
+        render_state_.marqueeRect = marquee_rect_canvas_;
         render_state_.activeTab = DisplayModel::Instance().GetActiveTab();
         render_state_.editMode = DisplayModel::Instance().GetEditMode();
         render_state_.snapEnabled = DisplayModel::Instance().IsSnappingEnabled();
@@ -881,20 +971,20 @@ void InteractiveViewport::RenderOnGraphicsThread(uint32_t cx, uint32_t cy) {
     DrawLineGPU(QPointF(0, ch), QPointF(0, 0), bdrThick, st.canvasBorder, 0.9f);
 
     // 4. Vector UI Overlays (Frames, OBS Transform Box, Crop Lines, Rotate Handle, Edit Point Pins)
+    auto isSelectedId = [&st](const std::string& id) {
+        return IsIdInList(st.selectedIds, id) || (!st.selectedId.empty() && st.selectedId == id);
+    };
+
     auto frames = canvas.GetFrames();
     if (st.activeTab == CanvasViewTab::Input) {
-        const CanvasSource* selectedInput = nullptr;
+        std::vector<const CanvasSource*> selectedInputs;
+        std::vector<const CanvasSource*> selectedFrames;
         auto inputs = canvas.GetInputSources();
-        for (auto* src : inputs) {
-            if (src && src->visible && src->id == st.selectedId) {
-                selectedInput = src;
-                break;
-            }
-        }
 
         for (auto* frame : frames) {
             if (!frame || !frame->visible) continue;
-            bool isSel = (frame->id == st.selectedId);
+            bool isSel = isSelectedId(frame->id);
+            if (isSel) selectedFrames.push_back(frame);
             QRectF fr(frame->input.x, frame->input.y, frame->input.width, frame->input.height);
 
             DrawSolidRectGPU(static_cast<float>(fr.x()), static_cast<float>(fr.y()),
@@ -909,36 +999,63 @@ void InteractiveViewport::RenderOnGraphicsThread(uint32_t cx, uint32_t cy) {
                 DrawLineGPU(fr.bottomLeft(), fr.topLeft(), ut, st.canvasBorder, 0.95f);
             }
 
-            QString labelText = QString::fromStdString(frame->name);
-            if (frame->locked) labelText += " *";
-            std::string key = "frm_" + frame->id + "_" + labelText.toStdString() + "_" + (isSel ? "s" : "u");
-            drawSpriteLabel(key, labelText, fr.center(), 108, 24,
-                            st.badgeBg, isSel ? st.selectRed : st.badgeBorder, st.badgeText, false);
-
             if (isSel) {
-                DrawObsSelectionBoxGPU(fr, nullptr, frame->locked, false, pxToCanvas, st.selectRed, st.cropGreen);
+                QString labelText = QString::fromStdString(frame->name);
+                if (frame->locked) labelText += " *";
+                std::string key = "frm_" + frame->id + "_" + labelText.toStdString() + "_s";
+                drawSpriteLabel(key, labelText, fr.center(), 108, 24,
+                                st.badgeBg, st.selectRed, st.badgeText, false);
             }
         }
 
-        if (selectedInput) {
-            gs_matrix_push();
-            float cxSrc = selectedInput->input.x + selectedInput->input.width * 0.5f;
-            float cySrc = selectedInput->input.y + selectedInput->input.height * 0.5f;
-            gs_matrix_translate3f(cxSrc, cySrc, 0.0f);
-            if (std::fabs(selectedInput->input.rotation) > 0.01f) {
-                gs_matrix_rotaa4f(0.0f, 0.0f, 1.0f, RAD(selectedInput->input.rotation));
+        for (auto* src : inputs) {
+            if (src && src->visible && isSelectedId(src->id)) {
+                selectedInputs.push_back(src);
             }
-            QRectF localRect(-selectedInput->input.width * 0.5f, -selectedInput->input.height * 0.5f,
-                             selectedInput->input.width, selectedInput->input.height);
-            DrawObsSelectionBoxGPU(localRect, &selectedInput->input, selectedInput->locked, true,
-                                   pxToCanvas, st.selectRed, st.cropGreen);
+        }
+
+        size_t totalSel = selectedFrames.size() + selectedInputs.size();
+        bool showIndivHandles = (totalSel == 1);
+
+        for (auto* frame : selectedFrames) {
+            QRectF fr(frame->input.x, frame->input.y, frame->input.width, frame->input.height);
+            DrawObsSelectionBoxGPU(fr, nullptr, frame->locked, false, pxToCanvas,
+                                   st.selectRed, st.cropGreen, showIndivHandles);
+        }
+
+        for (auto* selIn : selectedInputs) {
+            gs_matrix_push();
+            float cxSrc = selIn->input.x + selIn->input.width * 0.5f;
+            float cySrc = selIn->input.y + selIn->input.height * 0.5f;
+            gs_matrix_translate3f(cxSrc, cySrc, 0.0f);
+            if (std::fabs(selIn->input.rotation) > 0.01f) {
+                gs_matrix_rotaa4f(0.0f, 0.0f, 1.0f, RAD(selIn->input.rotation));
+            }
+            QRectF localRect(-selIn->input.width * 0.5f, -selIn->input.height * 0.5f,
+                             selIn->input.width, selIn->input.height);
+            DrawObsSelectionBoxGPU(localRect, &selIn->input, selIn->locked, true,
+                                   pxToCanvas, st.selectRed, st.cropGreen, showIndivHandles);
             gs_matrix_pop();
+        }
+
+        if (totalSel > 1) {
+            QRectF groupBbox;
+            bool allowGroupRotate = false;
+            if (ComputeInputGroupBBox(canvas, st.selectedIds, false, groupBbox, allowGroupRotate)) {
+                bool anyUnlocked = false;
+                for (auto* f : selectedFrames) if (!f->locked) anyUnlocked = true;
+                for (auto* s : selectedInputs) if (!s->locked) anyUnlocked = true;
+                DrawObsSelectionBoxGPU(groupBbox, nullptr, !anyUnlocked, allowGroupRotate,
+                                       pxToCanvas, st.selectRed, st.cropGreen, true);
+            }
         }
     } else {
         // Canvas Output overlays
+        std::vector<const CanvasSource*> selectedOutFrames;
         for (auto* frame : frames) {
             if (!frame || !frame->visible) continue;
-            bool isSel = (frame->id == st.selectedId);
+            bool isSel = isSelectedId(frame->id);
+            if (isSel) selectedOutFrames.push_back(frame);
 
             QPointF cPts[4];
             QPointF center(0, 0);
@@ -989,34 +1106,60 @@ void InteractiveViewport::RenderOnGraphicsThread(uint32_t cx, uint32_t cy) {
                 }
             }
 
-            QString labelText = QString::fromStdString(frame->name);
-            if (frame->locked) labelText += " *";
-            std::string key = "out_" + frame->id + "_" + labelText.toStdString() + "_" + (isSel ? "s" : "u");
-            drawSpriteLabel(key, labelText, center, 108, 24,
-                            st.badgeBg, isSel ? st.selectRed : st.badgeBorder, st.badgeText, false);
-
             if (isSel) {
-                if (st.editMode == OutputEditMode::EditPoint) {
-                    if (!frame->locked) {
-                        if (frame->output.subdivision > 1) {
-                            int sub = frame->output.subdivision;
-                            int total = static_cast<int>(frame->output.grid_points.size());
-                            for (int idx = 0; idx < total; ++idx) {
-                                if (IsGridCornerIndex(idx, sub)) continue;
-                                QPointF gpt(frame->output.grid_points[idx].x, frame->output.grid_points[idx].y);
-                                DrawCircleGPU(gpt, 4.5f * pxToCanvas, st.badgeBg, st.badgeText, 1.2f * pxToCanvas);
-                            }
-                        }
+                QString labelText = QString::fromStdString(frame->name);
+                if (frame->locked) labelText += " *";
+                std::string key = "out_" + frame->id + "_" + labelText.toStdString() + "_s";
+                drawSpriteLabel(key, labelText, center, 108, 24,
+                                st.badgeBg, st.selectRed, st.badgeText, false);
+            }
+        }
 
-                        for (int i = 0; i < 4; ++i) {
-                            std::string pKey = "pin_" + std::to_string(i + 1);
-                            drawSpriteLabel(pKey, QString::number(i + 1), cPts[i], 18, 18,
-                                            st.pinBlue, QColor(255, 255, 255), QColor(255, 255, 255), true);
+        if (st.editMode == OutputEditMode::EditPoint) {
+            for (auto* frame : selectedOutFrames) {
+                if (frame->id != st.selectedId || frame->locked) continue;
+                QPointF cPts[4];
+                for (int i = 0; i < 4; ++i) {
+                    cPts[i] = QPointF(frame->output.corners[i].x, frame->output.corners[i].y);
+                }
+                if (frame->output.subdivision > 1) {
+                    int sub = frame->output.subdivision;
+                    int total = static_cast<int>(frame->output.grid_points.size());
+                    for (int idx = 0; idx < total; ++idx) {
+                        if (IsGridCornerIndex(idx, sub)) continue;
+                        QPointF gpt(frame->output.grid_points[idx].x, frame->output.grid_points[idx].y);
+                        bool isGridSel = (st.activeGrid == idx) ||
+                                         (std::find(st.selectedGridPts.begin(), st.selectedGridPts.end(), idx) != st.selectedGridPts.end());
+                        if (isGridSel) {
+                            DrawCircleGPU(gpt, 5.0f * pxToCanvas, QColor(255, 255, 255), st.pinBlue, 1.4f * pxToCanvas);
+                        } else {
+                            DrawCircleGPU(gpt, 4.5f * pxToCanvas, st.badgeBg, st.badgeText, 1.2f * pxToCanvas);
                         }
                     }
-                } else {
-                    QRectF bbox(minX, minY, maxX - minX, maxY - minY);
-                    DrawObsSelectionBoxGPU(bbox, nullptr, frame->locked, true, pxToCanvas, st.selectRed, st.cropGreen);
+                }
+                for (int i = 0; i < 4; ++i) {
+                    bool isCornerSel = (st.activePin == i) ||
+                                       (std::find(st.selectedCorners.begin(), st.selectedCorners.end(), i) != st.selectedCorners.end());
+                    if (isCornerSel) {
+                        DrawCircleGPU(cPts[i], 5.5f * pxToCanvas, QColor(255, 255, 255), st.pinBlue, 1.5f * pxToCanvas);
+                    } else {
+                        DrawCircleGPU(cPts[i], 5.0f * pxToCanvas, st.pinBlue, QColor(235, 242, 255), 1.2f * pxToCanvas);
+                    }
+                }
+            }
+        } else if (!selectedOutFrames.empty()) {
+            bool anyUnlocked = false;
+            for (auto* f : selectedOutFrames) {
+                if (!f->locked) anyUnlocked = true;
+            }
+            if (selectedOutFrames.size() == 1) {
+                auto* frame = selectedOutFrames[0];
+                QRectF bbox = FrameOutputPolygon(frame->output).boundingRect();
+                DrawObsSelectionBoxGPU(bbox, nullptr, frame->locked, true, pxToCanvas, st.selectRed, st.cropGreen, true);
+            } else {
+                QRectF groupBbox;
+                if (ComputeOutputGroupBBox(canvas, st.selectedIds, false, groupBbox)) {
+                    DrawObsSelectionBoxGPU(groupBbox, nullptr, !anyUnlocked, true, pxToCanvas, st.selectRed, st.cropGreen, true);
                 }
             }
         }
@@ -1038,6 +1181,22 @@ void InteractiveViewport::RenderOnGraphicsThread(uint32_t cx, uint32_t cy) {
         for (float sy : st.snapY) {
             DrawDashedLineGPU(QPointF(visMinX, sy), QPointF(visMaxX, sy), sThick, sDash, sGap, st.selectRed, 0.9f);
         }
+    }
+
+    // 5.5 Drag Selection Marquee Box
+    if (st.marqueeActive && (st.marqueeRect.width() > 0.5 || st.marqueeRect.height() > 0.5)) {
+        float mx = static_cast<float>(st.marqueeRect.x());
+        float my = static_cast<float>(st.marqueeRect.y());
+        float mw = static_cast<float>(st.marqueeRect.width());
+        float mh = static_cast<float>(st.marqueeRect.height());
+        QColor mqFill(59, 130, 246);
+        QColor mqBorder(96, 165, 250);
+        DrawSolidRectGPU(mx, my, mw, mh, mqFill, 0.22f);
+        float mt = 1.3f * pxToCanvas;
+        DrawLineGPU(st.marqueeRect.topLeft(), st.marqueeRect.topRight(), mt, mqBorder, 0.95f);
+        DrawLineGPU(st.marqueeRect.topRight(), st.marqueeRect.bottomRight(), mt, mqBorder, 0.95f);
+        DrawLineGPU(st.marqueeRect.bottomRight(), st.marqueeRect.bottomLeft(), mt, mqBorder, 0.95f);
+        DrawLineGPU(st.marqueeRect.bottomLeft(), st.marqueeRect.topLeft(), mt, mqBorder, 0.95f);
     }
 
     gs_matrix_pop();
@@ -1179,21 +1338,31 @@ void InteractiveViewport::keyPressEvent(QKeyEvent* event) {
         return;
     }
 
-    if (event->key() == Qt::Key_Escape && drag_mode_ != DragMode::None) {
-        drag_mode_ = DragMode::None;
-        active_handle_ = HandleType::None;
-        active_pin_index_ = -1;
-        active_grid_index_ = -1;
-        active_snap_x_.clear();
-        active_snap_y_.clear();
-        setCursor((is_space_down_ || is_hand_tool_mode_) ? Qt::OpenHandCursor : Qt::ArrowCursor);
-        SyncRenderState();
+    if (event->key() == Qt::Key_Escape) {
+        if (drag_mode_ != DragMode::None) {
+            drag_mode_ = DragMode::None;
+            active_handle_ = HandleType::None;
+            active_pin_index_ = -1;
+            active_grid_index_ = -1;
+            marquee_active_ = false;
+            active_snap_x_.clear();
+            active_snap_y_.clear();
+            setCursor((is_space_down_ || is_hand_tool_mode_) ? Qt::OpenHandCursor : Qt::ArrowCursor);
+            SyncRenderState();
+        } else if (!selected_corner_indices_.empty() || !selected_grid_indices_.empty()) {
+            selected_corner_indices_.clear();
+            selected_grid_indices_.clear();
+            SyncRenderState();
+        } else {
+            DisplayModel::Instance().ClearSelection();
+        }
         event->accept();
         return;
     }
 
     auto* canvas = DisplayModel::Instance().GetActiveCanvas();
     auto* selSrc = DisplayModel::Instance().GetSelectedSource();
+    const auto& selIds = DisplayModel::Instance().GetSelectedSourceIds();
     bool ctrl = (event->modifiers() & Qt::ControlModifier);
 
     if (ctrl && event->key() == Qt::Key_Z) {
@@ -1213,6 +1382,62 @@ void InteractiveViewport::keyPressEvent(QKeyEvent* event) {
             DisplayModel::Instance().PasteSource(canvas->id);
             event->accept();
             return;
+        }
+        if ((event->key() == Qt::Key_Delete || event->key() == Qt::Key_Backspace) && !selIds.empty()) {
+            if (selIds.size() > 1) {
+                DisplayModel::Instance().RemoveSelectedSources(canvas->id);
+                event->accept();
+                return;
+            }
+        }
+        if (!selIds.empty()) {
+            float step = (event->modifiers() & Qt::ShiftModifier) ? 10.0f : 1.0f;
+            float ndx = 0.0f, ndy = 0.0f;
+            if (event->key() == Qt::Key_Left) ndx = -step;
+            else if (event->key() == Qt::Key_Right) ndx = step;
+            else if (event->key() == Qt::Key_Up) ndy = -step;
+            else if (event->key() == Qt::Key_Down) ndy = step;
+
+            if ((ndx != 0.0f || ndy != 0.0f) && selIds.size() > 1) {
+                if (DisplayModel::Instance().GetActiveTab() == CanvasViewTab::Input) {
+                    std::vector<std::pair<std::string, InputTransform>> batch;
+                    for (const auto& id : selIds) {
+                        auto* s = DisplayModel::Instance().GetSourceById(canvas->id, id);
+                        if (!s || s->locked) continue;
+                        InputTransform t = s->input;
+                        t.x += ndx;
+                        t.y += ndy;
+                        batch.emplace_back(id, t);
+                    }
+                    if (!batch.empty()) {
+                        DisplayModel::Instance().PushUndoState("Move Sources");
+                        DisplayModel::Instance().UpdateSourceInputsBatch(canvas->id, batch);
+                    }
+                } else {
+                    std::vector<std::pair<std::string, OutputTransform>> batch;
+                    for (const auto& id : selIds) {
+                        auto* s = DisplayModel::Instance().GetSourceById(canvas->id, id);
+                        if (!s || s->locked || !IsFrameType(s->type)) continue;
+                        OutputTransform ot = s->output;
+                        for (int i = 0; i < 4; ++i) {
+                            ot.corners[i].x += ndx;
+                            ot.corners[i].y += ndy;
+                        }
+                        for (auto& gp : ot.grid_points) {
+                            gp.x += ndx;
+                            gp.y += ndy;
+                        }
+                        ot.UpdateDerivedTransform();
+                        batch.emplace_back(id, ot);
+                    }
+                    if (!batch.empty()) {
+                        DisplayModel::Instance().PushUndoState("Move Frames");
+                        DisplayModel::Instance().UpdateSourceOutputsBatch(canvas->id, batch);
+                    }
+                }
+                event->accept();
+                return;
+            }
         }
         if (selSrc) {
             if (ctrl && event->key() == Qt::Key_C) {
@@ -1301,6 +1526,15 @@ void InteractiveViewport::mousePressEvent(QMouseEvent* event) {
     active_snap_x_.clear();
     active_snap_y_.clear();
     drag_undo_pushed_ = false;
+    drag_moved_ = false;
+    marquee_active_ = false;
+    marquee_additive_ = false;
+    marquee_toggle_ = false;
+    pending_click_deselect_id_.clear();
+    pending_click_deselect_corner_ = -1;
+    pending_click_deselect_grid_ = -1;
+    orig_multi_inputs_.clear();
+    orig_multi_outputs_.clear();
 
     if (is_space_down_ || is_hand_tool_mode_ || event->button() == Qt::MiddleButton) {
         drag_mode_ = DragMode::Pan;
@@ -1315,10 +1549,55 @@ void InteractiveViewport::mousePressEvent(QMouseEvent* event) {
     if (!canvas) return;
 
     CanvasViewTab activeTab = DisplayModel::Instance().GetActiveTab();
+    std::vector<std::string> selIds = DisplayModel::Instance().GetSelectedSourceIds();
     auto* selSrc = DisplayModel::Instance().GetSelectedSource();
+    if (selIds.empty() && selSrc) {
+        selIds.push_back(selSrc->id);
+    }
+
+    bool shiftDown = (event->modifiers() & Qt::ShiftModifier) != 0;
+    bool ctrlDown = (event->modifiers() & Qt::ControlModifier) != 0;
+
+    auto snapshotMultiInputs = [&](const std::vector<std::string>& ids) {
+        orig_multi_inputs_.clear();
+        for (const auto& s : canvas->sources) {
+            if (s.visible && !s.locked && IsIdInList(ids, s.id)) {
+                orig_multi_inputs_.emplace_back(s.id, s.input);
+            }
+        }
+    };
+    auto snapshotMultiOutputs = [&](const std::vector<std::string>& ids) {
+        orig_multi_outputs_.clear();
+        for (const auto& s : canvas->sources) {
+            if (s.visible && !s.locked && IsFrameType(s.type) && IsIdInList(ids, s.id)) {
+                orig_multi_outputs_.emplace_back(s.id, s.output);
+            }
+        }
+    };
 
     if (activeTab == CanvasViewTab::Input) {
-        if (selSrc && selSrc->visible && !selSrc->locked) {
+        if (selIds.size() > 1) {
+            QRectF groupBbox;
+            bool allowRot = false;
+            if (ComputeInputGroupBBox(*canvas, selIds, true, groupBbox, allowRot)) {
+                HandleType ht = HitTestHandles(groupBbox, drag_start_canvas_, 12.0f, allowRot);
+                if (ht != HandleType::None) {
+                    snapshotMultiInputs(selIds);
+                    if (!orig_multi_inputs_.empty()) {
+                        orig_group_bbox_ = groupBbox;
+                        drag_mode_ = DragMode::ResizeHandle;
+                        active_handle_ = ht;
+                        if (ht == HandleType::Rotate) {
+                            drag_rotate_center_ = groupBbox.center();
+                            drag_start_angle_ = static_cast<float>(std::atan2(
+                                drag_start_canvas_.y() - drag_rotate_center_.y(),
+                                drag_start_canvas_.x() - drag_rotate_center_.x()) * kRadToDeg);
+                        }
+                        return;
+                    }
+                }
+            }
+        } else if (selSrc && selSrc->visible && !selSrc->locked) {
             bool allowRotate = !IsFrameType(selSrc->type);
             HandleType ht = allowRotate
                 ? HitTestInputHandles(selSrc->input, drag_start_canvas_, 12.0f, true)
@@ -1339,69 +1618,193 @@ void InteractiveViewport::mousePressEvent(QMouseEvent* event) {
             }
         }
 
+        const CanvasSource* hitSrc = nullptr;
         auto frames = canvas->GetFrames();
         for (auto it = frames.rbegin(); it != frames.rend(); ++it) {
             auto* f = *it;
             if (!f || !f->visible) continue;
-            QRectF r(f->input.x, f->input.y, f->input.width, f->input.height);
-            if (r.contains(drag_start_canvas_)) {
-                DisplayModel::Instance().SelectSource(f->id);
-                if (!f->locked) {
-                    drag_mode_ = DragMode::MoveSource;
-                    orig_input_ = f->input;
+            if (QRectF(f->input.x, f->input.y, f->input.width, f->input.height).contains(drag_start_canvas_)) {
+                hitSrc = f;
+                break;
+            }
+        }
+        if (!hitSrc) {
+            auto inputs = canvas->GetInputSources();
+            for (auto it = inputs.rbegin(); it != inputs.rend(); ++it) {
+                auto* in = *it;
+                if (!in || !in->visible) continue;
+                QPointF local = CanvasToLocalInput(in->input, drag_start_canvas_);
+                QRectF localRect(-in->input.width * 0.5f, -in->input.height * 0.5f,
+                                 in->input.width, in->input.height);
+                if (localRect.contains(local)) {
+                    hitSrc = in;
+                    break;
                 }
-                return;
             }
         }
 
-        auto inputs = canvas->GetInputSources();
-        for (auto it = inputs.rbegin(); it != inputs.rend(); ++it) {
-            auto* in = *it;
-            if (!in || !in->visible) continue;
-            QPointF local = CanvasToLocalInput(in->input, drag_start_canvas_);
-            QRectF localRect(-in->input.width * 0.5f, -in->input.height * 0.5f,
-                             in->input.width, in->input.height);
-            if (localRect.contains(local)) {
-                DisplayModel::Instance().SelectSource(in->id);
-                if (!in->locked) {
-                    drag_mode_ = DragMode::MoveSource;
-                    orig_input_ = in->input;
-                }
-                return;
-            }
-        }
-    } else {
-        if (selSrc && IsFrameType(selSrc->type) && selSrc->visible && !selSrc->locked) {
-            OutputEditMode mode = DisplayModel::Instance().GetEditMode();
-            QPolygonF poly;
-            for (int i = 0; i < 4; ++i) {
-                poly << QPointF(selSrc->output.corners[i].x, selSrc->output.corners[i].y);
-            }
-
-            if (mode == OutputEditMode::EditPoint) {
-                int pinIdx = HitTestCorners(selSrc->output.corners, drag_start_canvas_, 14.0f);
-                if (pinIdx >= 0) {
-                    drag_mode_ = DragMode::MoveCornerPin;
-                    active_pin_index_ = pinIdx;
-                    orig_output_ = selSrc->output;
+        if (hitSrc) {
+            if (shiftDown || ctrlDown) {
+                if (IsIdInList(selIds, hitSrc->id)) {
+                    selIds.erase(std::remove(selIds.begin(), selIds.end(), hitSrc->id), selIds.end());
+                    if (selIds.empty()) DisplayModel::Instance().ClearSelection();
+                    else DisplayModel::Instance().SetSelectedSources(selIds);
+                    SyncRenderState();
                     return;
                 }
+                selIds.push_back(hitSrc->id);
+                DisplayModel::Instance().SetSelectedSources(selIds, hitSrc->id);
+                if (!hitSrc->locked) {
+                    drag_mode_ = DragMode::MoveSource;
+                    if (selIds.size() > 1) {
+                        bool dummyRot = false;
+                        ComputeInputGroupBBox(*canvas, selIds, true, orig_group_bbox_, dummyRot);
+                        snapshotMultiInputs(selIds);
+                    } else {
+                        orig_input_ = hitSrc->input;
+                    }
+                }
+                SyncRenderState();
+                return;
+            }
+
+            if (IsIdInList(selIds, hitSrc->id) && selIds.size() > 1) {
+                pending_click_deselect_id_ = hitSrc->id;
+                bool dummyRot = false;
+                ComputeInputGroupBBox(*canvas, selIds, true, orig_group_bbox_, dummyRot);
+                snapshotMultiInputs(selIds);
+                if (!orig_multi_inputs_.empty()) {
+                    drag_mode_ = DragMode::MoveSource;
+                }
+                return;
+            }
+
+            DisplayModel::Instance().SelectSource(hitSrc->id);
+            if (!hitSrc->locked) {
+                drag_mode_ = DragMode::MoveSource;
+                orig_input_ = hitSrc->input;
+            }
+            return;
+        }
+
+        drag_mode_ = DragMode::MarqueeSelect;
+        marquee_active_ = true;
+        marquee_additive_ = (shiftDown || ctrlDown);
+        marquee_toggle_ = (ctrlDown && !shiftDown);
+        marquee_orig_ids_ = selIds;
+        marquee_rect_canvas_ = QRectF(drag_start_canvas_, drag_start_canvas_);
+        if (!marquee_additive_) {
+            DisplayModel::Instance().ClearSelection();
+        }
+        SyncRenderState();
+    } else {
+        OutputEditMode mode = DisplayModel::Instance().GetEditMode();
+        if (mode == OutputEditMode::EditPoint) {
+            if (selSrc && IsFrameType(selSrc->type) && selSrc->visible && !selSrc->locked) {
+                QPolygonF poly = FrameOutputPolygon(selSrc->output);
+                int pinIdx = HitTestCorners(selSrc->output.corners, drag_start_canvas_, 14.0f);
+                if (pinIdx >= 0) {
+                    if (shiftDown || ctrlDown) {
+                        if (selected_corner_indices_.count(pinIdx)) {
+                            selected_corner_indices_.erase(pinIdx);
+                            SyncRenderState();
+                            return;
+                        }
+                        selected_corner_indices_.insert(pinIdx);
+                    } else {
+                        if (selected_corner_indices_.count(pinIdx) &&
+                            (selected_corner_indices_.size() + selected_grid_indices_.size() > 1)) {
+                            pending_click_deselect_corner_ = pinIdx;
+                        } else {
+                            selected_corner_indices_.clear();
+                            selected_grid_indices_.clear();
+                            selected_corner_indices_.insert(pinIdx);
+                        }
+                    }
+                    drag_mode_ = DragMode::MovePoints;
+                    active_pin_index_ = pinIdx;
+                    active_grid_index_ = -1;
+                    orig_output_ = selSrc->output;
+                    SyncRenderState();
+                    return;
+                }
+
                 if (selSrc->output.subdivision > 1) {
                     int gIdx = HitTestGridPoints(selSrc->output.grid_points, selSrc->output.subdivision, drag_start_canvas_, 11.0f);
                     if (gIdx >= 0) {
-                        drag_mode_ = DragMode::MoveGridPoint;
+                        if (shiftDown || ctrlDown) {
+                            if (selected_grid_indices_.count(gIdx)) {
+                                selected_grid_indices_.erase(gIdx);
+                                SyncRenderState();
+                                return;
+                            }
+                            selected_grid_indices_.insert(gIdx);
+                        } else {
+                            if (selected_grid_indices_.count(gIdx) &&
+                                (selected_corner_indices_.size() + selected_grid_indices_.size() > 1)) {
+                                pending_click_deselect_grid_ = gIdx;
+                            } else {
+                                selected_corner_indices_.clear();
+                                selected_grid_indices_.clear();
+                                selected_grid_indices_.insert(gIdx);
+                            }
+                        }
+                        drag_mode_ = DragMode::MovePoints;
                         active_grid_index_ = gIdx;
+                        active_pin_index_ = -1;
                         orig_output_ = selSrc->output;
+                        SyncRenderState();
                         return;
                     }
                 }
+
                 if (poly.containsPoint(drag_start_canvas_, Qt::OddEvenFill)) {
-                    drag_mode_ = DragMode::MoveSource;
-                    orig_output_ = selSrc->output;
-                    return;
+                    if (shiftDown) {
+                        // Allow Shift+drag marquee inside active frame to pick interior subdivision points
+                        drag_mode_ = DragMode::MarqueeSelect;
+                        marquee_active_ = true;
+                        marquee_additive_ = true;
+                        marquee_toggle_ = false;
+                        marquee_orig_ids_ = selIds;
+                        marquee_orig_corners_ = selected_corner_indices_;
+                        marquee_orig_grid_ = selected_grid_indices_;
+                        marquee_rect_canvas_ = QRectF(drag_start_canvas_, drag_start_canvas_);
+                        SyncRenderState();
+                        return;
+                    }
+                    if (!ctrlDown) {
+                        selected_corner_indices_.clear();
+                        selected_grid_indices_.clear();
+                        drag_mode_ = DragMode::MoveSource;
+                        orig_output_ = selSrc->output;
+                        SyncRenderState();
+                        return;
+                    }
                 }
-            } else {
-                QRectF bbox = poly.boundingRect();
+            }
+        } else {
+            if (selIds.size() > 1) {
+                QRectF groupBbox;
+                if (ComputeOutputGroupBBox(*canvas, selIds, true, groupBbox)) {
+                    HandleType ht = HitTestHandles(groupBbox, drag_start_canvas_, 12.0f, true);
+                    if (ht != HandleType::None) {
+                        snapshotMultiOutputs(selIds);
+                        if (!orig_multi_outputs_.empty()) {
+                            orig_group_bbox_ = groupBbox;
+                            drag_mode_ = DragMode::ResizeHandle;
+                            active_handle_ = ht;
+                            if (ht == HandleType::Rotate) {
+                                drag_rotate_center_ = groupBbox.center();
+                                drag_start_angle_ = static_cast<float>(std::atan2(
+                                    drag_start_canvas_.y() - drag_rotate_center_.y(),
+                                    drag_start_canvas_.x() - drag_rotate_center_.x()) * kRadToDeg);
+                            }
+                            return;
+                        }
+                    }
+                }
+            } else if (selSrc && IsFrameType(selSrc->type) && selSrc->visible && !selSrc->locked) {
+                QRectF bbox = FrameOutputPolygon(selSrc->output).boundingRect();
                 HandleType ht = HitTestHandles(bbox, drag_start_canvas_, 12.0f, true);
                 if (ht != HandleType::None) {
                     drag_mode_ = DragMode::ResizeHandle;
@@ -1415,29 +1818,79 @@ void InteractiveViewport::mousePressEvent(QMouseEvent* event) {
                     }
                     return;
                 }
-                if (poly.containsPoint(drag_start_canvas_, Qt::OddEvenFill)) {
-                    drag_mode_ = DragMode::MoveSource;
-                    orig_output_ = selSrc->output;
-                    return;
-                }
             }
         }
 
+        const CanvasSource* hitFrame = nullptr;
         auto frames = canvas->GetFrames();
         for (auto it = frames.rbegin(); it != frames.rend(); ++it) {
             auto* f = *it;
             if (!f || !f->visible) continue;
-            QPolygonF poly;
-            for (int i = 0; i < 4; ++i) poly << QPointF(f->output.corners[i].x, f->output.corners[i].y);
-            if (poly.containsPoint(drag_start_canvas_, Qt::OddEvenFill)) {
-                DisplayModel::Instance().SelectSource(f->id);
-                if (!f->locked) {
+            if (FrameOutputPolygon(f->output).containsPoint(drag_start_canvas_, Qt::OddEvenFill)) {
+                hitFrame = f;
+                break;
+            }
+        }
+
+        if (hitFrame) {
+            if (shiftDown || ctrlDown) {
+                if (IsIdInList(selIds, hitFrame->id)) {
+                    selIds.erase(std::remove(selIds.begin(), selIds.end(), hitFrame->id), selIds.end());
+                    if (selIds.empty()) DisplayModel::Instance().ClearSelection();
+                    else DisplayModel::Instance().SetSelectedSources(selIds);
+                    SyncRenderState();
+                    return;
+                }
+                selIds.push_back(hitFrame->id);
+                DisplayModel::Instance().SetSelectedSources(selIds, hitFrame->id);
+                if (!hitFrame->locked) {
                     drag_mode_ = DragMode::MoveSource;
-                    orig_output_ = f->output;
+                    if (selIds.size() > 1) {
+                        ComputeOutputGroupBBox(*canvas, selIds, true, orig_group_bbox_);
+                        snapshotMultiOutputs(selIds);
+                    } else {
+                        orig_output_ = hitFrame->output;
+                    }
+                }
+                SyncRenderState();
+                return;
+            }
+
+            if (IsIdInList(selIds, hitFrame->id) && selIds.size() > 1) {
+                pending_click_deselect_id_ = hitFrame->id;
+                ComputeOutputGroupBBox(*canvas, selIds, true, orig_group_bbox_);
+                snapshotMultiOutputs(selIds);
+                if (!orig_multi_outputs_.empty()) {
+                    drag_mode_ = DragMode::MoveSource;
                 }
                 return;
             }
+
+            DisplayModel::Instance().SelectSource(hitFrame->id);
+            if (!hitFrame->locked) {
+                drag_mode_ = DragMode::MoveSource;
+                orig_output_ = hitFrame->output;
+            }
+            return;
         }
+
+        drag_mode_ = DragMode::MarqueeSelect;
+        marquee_active_ = true;
+        marquee_additive_ = (shiftDown || ctrlDown);
+        marquee_toggle_ = (ctrlDown && !shiftDown);
+        marquee_orig_ids_ = selIds;
+        marquee_orig_corners_ = selected_corner_indices_;
+        marquee_orig_grid_ = selected_grid_indices_;
+        marquee_rect_canvas_ = QRectF(drag_start_canvas_, drag_start_canvas_);
+
+        if (!marquee_additive_) {
+            selected_corner_indices_.clear();
+            selected_grid_indices_.clear();
+            if (!(mode == OutputEditMode::EditPoint && selSrc && IsFrameType(selSrc->type) && !selSrc->locked)) {
+                DisplayModel::Instance().ClearSelection();
+            }
+        }
+        SyncRenderState();
     }
 }
 
@@ -1452,25 +1905,48 @@ void InteractiveViewport::mouseMoveEvent(QMouseEvent* event) {
         return;
     }
 
+    if (drag_mode_ != DragMode::None && !drag_moved_) {
+        if ((currentWidget - drag_start_widget_).manhattanLength() >= 4.0) {
+            drag_moved_ = true;
+        }
+    }
+
     auto* canvas = DisplayModel::Instance().GetActiveCanvas();
-    auto* selSrc = DisplayModel::Instance().GetSelectedSource();
-    if (!canvas || !selSrc) return;
+    if (!canvas) return;
 
     CanvasViewTab activeTab = DisplayModel::Instance().GetActiveTab();
+    const auto& selIds = DisplayModel::Instance().GetSelectedSourceIds();
+    auto* selSrc = DisplayModel::Instance().GetSelectedSource();
 
     if (drag_mode_ == DragMode::None) {
         if (is_space_down_ || is_hand_tool_mode_) {
             setCursor(Qt::OpenHandCursor);
-        } else if (selSrc->visible && !selSrc->locked) {
-            bool handleHovered = false;
-            auto applyCursorForHandle = [&](HandleType ht) {
-                if (ht == HandleType::Rotate) { setCursor(Qt::PointingHandCursor); handleHovered = true; }
-                else if (ht == HandleType::TL || ht == HandleType::BR) { setCursor(Qt::SizeFDiagCursor); handleHovered = true; }
-                else if (ht == HandleType::TR || ht == HandleType::BL) { setCursor(Qt::SizeBDiagCursor); handleHovered = true; }
-                else if (ht == HandleType::L || ht == HandleType::R) { setCursor(Qt::SizeHorCursor); handleHovered = true; }
-                else if (ht == HandleType::T || ht == HandleType::B) { setCursor(Qt::SizeVerCursor); handleHovered = true; }
-            };
+            return;
+        }
 
+        bool handleHovered = false;
+        auto applyCursorForHandle = [&](HandleType ht) {
+            if (ht == HandleType::Rotate) { setCursor(Qt::PointingHandCursor); handleHovered = true; }
+            else if (ht == HandleType::TL || ht == HandleType::BR) { setCursor(Qt::SizeFDiagCursor); handleHovered = true; }
+            else if (ht == HandleType::TR || ht == HandleType::BL) { setCursor(Qt::SizeBDiagCursor); handleHovered = true; }
+            else if (ht == HandleType::L || ht == HandleType::R) { setCursor(Qt::SizeHorCursor); handleHovered = true; }
+            else if (ht == HandleType::T || ht == HandleType::B) { setCursor(Qt::SizeVerCursor); handleHovered = true; }
+        };
+
+        if (selIds.size() > 1) {
+            if (activeTab == CanvasViewTab::Input) {
+                QRectF groupBbox;
+                bool allowRot = false;
+                if (ComputeInputGroupBBox(*canvas, selIds, true, groupBbox, allowRot)) {
+                    applyCursorForHandle(HitTestHandles(groupBbox, currentCanvas, 12.0f, allowRot));
+                }
+            } else if (DisplayModel::Instance().GetEditMode() == OutputEditMode::Transform) {
+                QRectF groupBbox;
+                if (ComputeOutputGroupBBox(*canvas, selIds, true, groupBbox)) {
+                    applyCursorForHandle(HitTestHandles(groupBbox, currentCanvas, 12.0f, true));
+                }
+            }
+        } else if (selSrc && selSrc->visible && !selSrc->locked) {
             if (activeTab == CanvasViewTab::Input) {
                 bool allowRotate = !IsFrameType(selSrc->type);
                 HandleType ht = allowRotate
@@ -1481,9 +1957,7 @@ void InteractiveViewport::mouseMoveEvent(QMouseEvent* event) {
             } else if (IsFrameType(selSrc->type)) {
                 OutputEditMode mode = DisplayModel::Instance().GetEditMode();
                 if (mode == OutputEditMode::Transform) {
-                    QPolygonF poly;
-                    for (int i = 0; i < 4; ++i) poly << QPointF(selSrc->output.corners[i].x, selSrc->output.corners[i].y);
-                    applyCursorForHandle(HitTestHandles(poly.boundingRect(), currentCanvas, 12.0f, true));
+                    applyCursorForHandle(HitTestHandles(FrameOutputPolygon(selSrc->output).boundingRect(), currentCanvas, 12.0f, true));
                 } else {
                     int pinIdx = HitTestCorners(selSrc->output.corners, currentCanvas, 14.0f);
                     if (pinIdx >= 0) {
@@ -1496,22 +1970,115 @@ void InteractiveViewport::mouseMoveEvent(QMouseEvent* event) {
                     }
                 }
             }
-            if (!handleHovered) {
-                setCursor(Qt::ArrowCursor);
-            }
-        } else {
+        }
+        if (!handleHovered) {
             setCursor(Qt::ArrowCursor);
         }
         return;
     }
 
-    if (selSrc->locked) return;
+    if (drag_mode_ == DragMode::MarqueeSelect) {
+        marquee_rect_canvas_ = QRectF(drag_start_canvas_, currentCanvas).normalized();
+        marquee_active_ = true;
+
+        OutputEditMode mode = DisplayModel::Instance().GetEditMode();
+        if (activeTab == CanvasViewTab::Output && mode == OutputEditMode::EditPoint &&
+            selSrc && IsFrameType(selSrc->type) && !selSrc->locked) {
+            if (!drag_moved_) {
+                SyncRenderState();
+                return;
+            }
+            std::set<int> nextCorners = (marquee_additive_) ? marquee_orig_corners_ : std::set<int>{};
+            std::set<int> nextGrid = (marquee_additive_) ? marquee_orig_grid_ : std::set<int>{};
+
+            for (int i = 0; i < 4; ++i) {
+                QPointF pt(selSrc->output.corners[i].x, selSrc->output.corners[i].y);
+                if (marquee_rect_canvas_.contains(pt)) {
+                    if (marquee_toggle_ && marquee_orig_corners_.count(i)) nextCorners.erase(i);
+                    else nextCorners.insert(i);
+                }
+            }
+            if (selSrc->output.subdivision > 1) {
+                int sub = selSrc->output.subdivision;
+                for (int idx = 0; idx < static_cast<int>(selSrc->output.grid_points.size()); ++idx) {
+                    if (IsGridCornerIndex(idx, sub)) continue;
+                    QPointF pt(selSrc->output.grid_points[idx].x, selSrc->output.grid_points[idx].y);
+                    if (marquee_rect_canvas_.contains(pt)) {
+                        if (marquee_toggle_ && marquee_orig_grid_.count(idx)) nextGrid.erase(idx);
+                        else nextGrid.insert(idx);
+                    }
+                }
+            }
+            selected_corner_indices_ = std::move(nextCorners);
+            selected_grid_indices_ = std::move(nextGrid);
+            SyncRenderState();
+            return;
+        }
+
+        if (!drag_moved_) {
+            SyncRenderState();
+            return;
+        }
+
+        std::vector<std::string> hitIds;
+        QPolygonF marqueePoly(marquee_rect_canvas_);
+        if (activeTab == CanvasViewTab::Input) {
+            for (const auto& s : canvas->sources) {
+                if (!s.visible) continue;
+                bool hit = IsFrameType(s.type)
+                    ? QRectF(s.input.x, s.input.y, s.input.width, s.input.height).intersects(marquee_rect_canvas_)
+                    : InputSourcePolygon(s.input).intersects(marqueePoly);
+                if (hit) hitIds.push_back(s.id);
+            }
+        } else {
+            for (const auto& s : canvas->sources) {
+                if (!s.visible || !IsFrameType(s.type)) continue;
+                if (FrameOutputPolygon(s.output).intersects(marqueePoly)) {
+                    hitIds.push_back(s.id);
+                }
+            }
+        }
+
+        std::vector<std::string> nextIds;
+        if (marquee_toggle_) {
+            nextIds = marquee_orig_ids_;
+            for (const auto& hid : hitIds) {
+                if (IsIdInList(nextIds, hid)) {
+                    nextIds.erase(std::remove(nextIds.begin(), nextIds.end(), hid), nextIds.end());
+                } else {
+                    nextIds.push_back(hid);
+                }
+            }
+        } else if (marquee_additive_) {
+            nextIds = marquee_orig_ids_;
+            for (const auto& hid : hitIds) {
+                if (!IsIdInList(nextIds, hid)) nextIds.push_back(hid);
+            }
+        } else {
+            nextIds = std::move(hitIds);
+        }
+
+        if (nextIds != DisplayModel::Instance().GetSelectedSourceIds()) {
+            if (nextIds.empty()) DisplayModel::Instance().ClearSelection();
+            else DisplayModel::Instance().SetSelectedSources(nextIds, nextIds.front());
+        }
+        SyncRenderState();
+        return;
+    }
+
+    if (!selSrc) return;
+    bool isMultiDrag = (!orig_multi_inputs_.empty() || !orig_multi_outputs_.empty());
+    if (!isMultiDrag && selSrc->locked) return;
+    if (!drag_moved_ && (!pending_click_deselect_id_.empty() ||
+                         pending_click_deselect_corner_ >= 0 ||
+                         pending_click_deselect_grid_ >= 0)) {
+        return;
+    }
 
     if (!drag_undo_pushed_) {
         std::string undoLabel = "Edit Transform";
-        if (drag_mode_ == DragMode::MoveSource) undoLabel = "Move Source";
-        else if (drag_mode_ == DragMode::MoveCornerPin) undoLabel = "Move Corner Pin";
-        else if (drag_mode_ == DragMode::MoveGridPoint) undoLabel = "Move Mesh Point";
+        if (drag_mode_ == DragMode::MoveSource) undoLabel = isMultiDrag ? "Move Sources" : "Move Source";
+        else if (drag_mode_ == DragMode::MovePoints) undoLabel = (active_pin_index_ >= 0) ? "Move Corner Pin" : "Move Mesh Point";
         else if (active_handle_ == HandleType::Rotate) undoLabel = "Rotate Source";
         else if (event->modifiers() & Qt::AltModifier) undoLabel = "Crop Source";
         DisplayModel::Instance().PushUndoState(undoLabel);
@@ -1526,11 +2093,88 @@ void InteractiveViewport::mouseMoveEvent(QMouseEvent* event) {
     float snapThresh = std::clamp(
         DisplayModel::Instance().GetConfig().snap_distance / std::max(0.2f, zoom_),
         4.0f, 40.0f);
-    SnapTargets snapTargets = snapActive ? CollectSnapTargets(canvas, activeTab, selSrc->id) : SnapTargets{};
+
+    std::set<std::string> excludeIds;
+    if (!orig_multi_inputs_.empty()) {
+        for (const auto& p : orig_multi_inputs_) excludeIds.insert(p.first);
+    } else if (!orig_multi_outputs_.empty()) {
+        for (const auto& p : orig_multi_outputs_) excludeIds.insert(p.first);
+    } else {
+        excludeIds.insert(selSrc->id);
+    }
+    SnapTargets snapTargets = snapActive ? CollectSnapTargets(canvas, activeTab, excludeIds) : SnapTargets{};
 
     QPointF delta = currentCanvas - drag_start_canvas_;
 
     if (drag_mode_ == DragMode::MoveSource) {
+        if (!orig_multi_inputs_.empty()) {
+            float dx = static_cast<float>(delta.x());
+            float dy = static_cast<float>(delta.y());
+            if (snapActive) {
+                float lx = static_cast<float>(orig_group_bbox_.left()) + dx;
+                float cxG = static_cast<float>(orig_group_bbox_.center().x()) + dx;
+                float rx = static_cast<float>(orig_group_bbox_.right()) + dx;
+                float ty = static_cast<float>(orig_group_bbox_.top()) + dy;
+                float cyG = static_cast<float>(orig_group_bbox_.center().y()) + dy;
+                float by = static_cast<float>(orig_group_bbox_.bottom()) + dy;
+                float ds = 0.0f, line = 0.0f;
+                if (FindBestSnapDelta({lx, cxG, rx}, snapTargets.x, snapThresh, ds, line)) {
+                    dx += ds; active_snap_x_.push_back(line);
+                }
+                if (FindBestSnapDelta({ty, cyG, by}, snapTargets.y, snapThresh, ds, line)) {
+                    dy += ds; active_snap_y_.push_back(line);
+                }
+            }
+            std::vector<std::pair<std::string, InputTransform>> batch;
+            batch.reserve(orig_multi_inputs_.size());
+            for (const auto& p : orig_multi_inputs_) {
+                InputTransform t = p.second;
+                t.x += dx;
+                t.y += dy;
+                batch.emplace_back(p.first, t);
+            }
+            DisplayModel::Instance().UpdateSourceInputsBatch(canvas->id, batch);
+            SyncRenderState();
+            return;
+        }
+        if (!orig_multi_outputs_.empty()) {
+            float dx = static_cast<float>(delta.x());
+            float dy = static_cast<float>(delta.y());
+            if (snapActive) {
+                float lx = static_cast<float>(orig_group_bbox_.left()) + dx;
+                float cxG = static_cast<float>(orig_group_bbox_.center().x()) + dx;
+                float rx = static_cast<float>(orig_group_bbox_.right()) + dx;
+                float ty = static_cast<float>(orig_group_bbox_.top()) + dy;
+                float cyG = static_cast<float>(orig_group_bbox_.center().y()) + dy;
+                float by = static_cast<float>(orig_group_bbox_.bottom()) + dy;
+                float ds = 0.0f, line = 0.0f;
+                if (FindBestSnapDelta({lx, cxG, rx}, snapTargets.x, snapThresh, ds, line)) {
+                    dx += ds; active_snap_x_.push_back(line);
+                }
+                if (FindBestSnapDelta({ty, cyG, by}, snapTargets.y, snapThresh, ds, line)) {
+                    dy += ds; active_snap_y_.push_back(line);
+                }
+            }
+            std::vector<std::pair<std::string, OutputTransform>> batch;
+            batch.reserve(orig_multi_outputs_.size());
+            for (const auto& p : orig_multi_outputs_) {
+                OutputTransform ot = p.second;
+                for (int i = 0; i < 4; ++i) {
+                    ot.corners[i].x += dx;
+                    ot.corners[i].y += dy;
+                }
+                for (auto& gp : ot.grid_points) {
+                    gp.x += dx;
+                    gp.y += dy;
+                }
+                ot.UpdateDerivedTransform();
+                batch.emplace_back(p.first, ot);
+            }
+            DisplayModel::Instance().UpdateSourceOutputsBatch(canvas->id, batch);
+            SyncRenderState();
+            return;
+        }
+
         if (activeTab == CanvasViewTab::Input) {
             float newX = orig_input_.x + static_cast<float>(delta.x());
             float newY = orig_input_.y + static_cast<float>(delta.y());
@@ -1599,6 +2243,177 @@ void InteractiveViewport::mouseMoveEvent(QMouseEvent* event) {
     } else if (drag_mode_ == DragMode::ResizeHandle) {
         bool shiftDown = (event->modifiers() & Qt::ShiftModifier);
         bool altDown = (event->modifiers() & Qt::AltModifier);
+
+        if (!orig_multi_inputs_.empty()) {
+            if (active_handle_ == HandleType::Rotate) {
+                float curAngle = static_cast<float>(std::atan2(
+                    currentCanvas.y() - drag_rotate_center_.y(),
+                    currentCanvas.x() - drag_rotate_center_.x()) * kRadToDeg);
+                float angleDelta = curAngle - drag_start_angle_;
+                if (shiftDown) angleDelta = std::round(angleDelta / 15.0f) * 15.0f;
+                std::vector<std::pair<std::string, InputTransform>> batch;
+                batch.reserve(orig_multi_inputs_.size());
+                for (const auto& p : orig_multi_inputs_) {
+                    InputTransform t = p.second;
+                    QPointF c(t.x + t.width * 0.5f - drag_rotate_center_.x(),
+                              t.y + t.height * 0.5f - drag_rotate_center_.y());
+                    QPointF rc = RotateVec(c, angleDelta);
+                    t.x = static_cast<float>(drag_rotate_center_.x() + rc.x()) - t.width * 0.5f;
+                    t.y = static_cast<float>(drag_rotate_center_.y() + rc.y()) - t.height * 0.5f;
+                    t.rotation += angleDelta;
+                    batch.emplace_back(p.first, t);
+                }
+                DisplayModel::Instance().UpdateSourceInputsBatch(canvas->id, batch);
+                SyncRenderState();
+                return;
+            }
+
+            float minX = static_cast<float>(orig_group_bbox_.left());
+            float maxX = static_cast<float>(orig_group_bbox_.right());
+            float minY = static_cast<float>(orig_group_bbox_.top());
+            float maxY = static_cast<float>(orig_group_bbox_.bottom());
+            float origW = std::max(1.0f, maxX - minX);
+            float origH = std::max(1.0f, maxY - minY);
+            bool hasL = (active_handle_ == HandleType::L || active_handle_ == HandleType::TL || active_handle_ == HandleType::BL);
+            bool hasR = (active_handle_ == HandleType::R || active_handle_ == HandleType::TR || active_handle_ == HandleType::BR);
+            bool hasT = (active_handle_ == HandleType::T || active_handle_ == HandleType::TL || active_handle_ == HandleType::TR);
+            bool hasB = (active_handle_ == HandleType::B || active_handle_ == HandleType::BL || active_handle_ == HandleType::BR);
+            float dx = static_cast<float>(delta.x());
+            float dy = static_cast<float>(delta.y());
+            if (snapActive) {
+                float ds = 0.0f, line = 0.0f;
+                if (hasL && FindBestSnapDelta({minX + dx}, snapTargets.x, snapThresh, ds, line)) {
+                    dx += ds; active_snap_x_.push_back(line);
+                } else if (hasR && FindBestSnapDelta({maxX + dx}, snapTargets.x, snapThresh, ds, line)) {
+                    dx += ds; active_snap_x_.push_back(line);
+                }
+                if (hasT && FindBestSnapDelta({minY + dy}, snapTargets.y, snapThresh, ds, line)) {
+                    dy += ds; active_snap_y_.push_back(line);
+                } else if (hasB && FindBestSnapDelta({maxY + dy}, snapTargets.y, snapThresh, ds, line)) {
+                    dy += ds; active_snap_y_.push_back(line);
+                }
+            }
+            float anchorX = hasL ? maxX : minX;
+            float anchorY = hasT ? maxY : minY;
+            float newW = hasR ? std::max(10.0f, origW + dx) : (hasL ? std::max(10.0f, origW - dx) : origW);
+            float newH = hasB ? std::max(10.0f, origH + dy) : (hasT ? std::max(10.0f, origH - dy) : origH);
+            if (IsCornerHandle(static_cast<int>(active_handle_)) && !shiftDown) {
+                float sx = newW / origW, sy = newH / origH;
+                float s = (std::fabs(sx - 1.0f) >= std::fabs(sy - 1.0f)) ? sx : sy;
+                s = std::max(s, 10.0f / std::min(origW, origH));
+                newW = origW * s;
+                newH = origH * s;
+            }
+            float scaleX = newW / origW, scaleY = newH / origH;
+            std::vector<std::pair<std::string, InputTransform>> batch;
+            batch.reserve(orig_multi_inputs_.size());
+            for (const auto& p : orig_multi_inputs_) {
+                InputTransform t = p.second;
+                float cxI = t.x + t.width * 0.5f;
+                float cyI = t.y + t.height * 0.5f;
+                float nCx = anchorX + (cxI - anchorX) * scaleX;
+                float nCy = anchorY + (cyI - anchorY) * scaleY;
+                t.width = std::max(4.0f, t.width * scaleX);
+                t.height = std::max(4.0f, t.height * scaleY);
+                t.x = nCx - t.width * 0.5f;
+                t.y = nCy - t.height * 0.5f;
+                batch.emplace_back(p.first, t);
+            }
+            DisplayModel::Instance().UpdateSourceInputsBatch(canvas->id, batch);
+            SyncRenderState();
+            return;
+        }
+
+        if (!orig_multi_outputs_.empty()) {
+            if (active_handle_ == HandleType::Rotate) {
+                float curAngle = static_cast<float>(std::atan2(
+                    currentCanvas.y() - drag_rotate_center_.y(),
+                    currentCanvas.x() - drag_rotate_center_.x()) * kRadToDeg);
+                float angleDelta = curAngle - drag_start_angle_;
+                if (shiftDown) angleDelta = std::round(angleDelta / 15.0f) * 15.0f;
+                std::vector<std::pair<std::string, OutputTransform>> batch;
+                batch.reserve(orig_multi_outputs_.size());
+                for (const auto& p : orig_multi_outputs_) {
+                    OutputTransform ot = p.second;
+                    for (int i = 0; i < 4; ++i) {
+                        QPointF rel(p.second.corners[i].x - drag_rotate_center_.x(),
+                                    p.second.corners[i].y - drag_rotate_center_.y());
+                        QPointF rot = RotateVec(rel, angleDelta);
+                        ot.corners[i].x = static_cast<float>(drag_rotate_center_.x() + rot.x());
+                        ot.corners[i].y = static_cast<float>(drag_rotate_center_.y() + rot.y());
+                    }
+                    for (size_t i = 0; i < ot.grid_points.size() && i < p.second.grid_points.size(); ++i) {
+                        QPointF rel(p.second.grid_points[i].x - drag_rotate_center_.x(),
+                                    p.second.grid_points[i].y - drag_rotate_center_.y());
+                        QPointF rot = RotateVec(rel, angleDelta);
+                        ot.grid_points[i].x = static_cast<float>(drag_rotate_center_.x() + rot.x());
+                        ot.grid_points[i].y = static_cast<float>(drag_rotate_center_.y() + rot.y());
+                    }
+                    ot.rotation = p.second.rotation + angleDelta;
+                    ot.UpdateDerivedTransform();
+                    batch.emplace_back(p.first, ot);
+                }
+                DisplayModel::Instance().UpdateSourceOutputsBatch(canvas->id, batch);
+                SyncRenderState();
+                return;
+            }
+
+            float minX = static_cast<float>(orig_group_bbox_.left());
+            float maxX = static_cast<float>(orig_group_bbox_.right());
+            float minY = static_cast<float>(orig_group_bbox_.top());
+            float maxY = static_cast<float>(orig_group_bbox_.bottom());
+            float origW = std::max(1.0f, maxX - minX);
+            float origH = std::max(1.0f, maxY - minY);
+            bool hasL = (active_handle_ == HandleType::L || active_handle_ == HandleType::TL || active_handle_ == HandleType::BL);
+            bool hasR = (active_handle_ == HandleType::R || active_handle_ == HandleType::TR || active_handle_ == HandleType::BR);
+            bool hasT = (active_handle_ == HandleType::T || active_handle_ == HandleType::TL || active_handle_ == HandleType::TR);
+            bool hasB = (active_handle_ == HandleType::B || active_handle_ == HandleType::BL || active_handle_ == HandleType::BR);
+            float dx = static_cast<float>(delta.x());
+            float dy = static_cast<float>(delta.y());
+            if (snapActive) {
+                float ds = 0.0f, line = 0.0f;
+                if (hasL && FindBestSnapDelta({minX + dx}, snapTargets.x, snapThresh, ds, line)) {
+                    dx += ds; active_snap_x_.push_back(line);
+                } else if (hasR && FindBestSnapDelta({maxX + dx}, snapTargets.x, snapThresh, ds, line)) {
+                    dx += ds; active_snap_x_.push_back(line);
+                }
+                if (hasT && FindBestSnapDelta({minY + dy}, snapTargets.y, snapThresh, ds, line)) {
+                    dy += ds; active_snap_y_.push_back(line);
+                } else if (hasB && FindBestSnapDelta({maxY + dy}, snapTargets.y, snapThresh, ds, line)) {
+                    dy += ds; active_snap_y_.push_back(line);
+                }
+            }
+            float anchorX = hasL ? maxX : minX;
+            float anchorY = hasT ? maxY : minY;
+            float newW = hasR ? std::max(10.0f, origW + dx) : (hasL ? std::max(10.0f, origW - dx) : origW);
+            float newH = hasB ? std::max(10.0f, origH + dy) : (hasT ? std::max(10.0f, origH - dy) : origH);
+            if (IsCornerHandle(static_cast<int>(active_handle_)) && !shiftDown) {
+                float sx = newW / origW, sy = newH / origH;
+                float s = (std::fabs(sx - 1.0f) >= std::fabs(sy - 1.0f)) ? sx : sy;
+                s = std::max(s, 10.0f / std::min(origW, origH));
+                newW = origW * s;
+                newH = origH * s;
+            }
+            float scaleX = newW / origW, scaleY = newH / origH;
+            std::vector<std::pair<std::string, OutputTransform>> batch;
+            batch.reserve(orig_multi_outputs_.size());
+            for (const auto& p : orig_multi_outputs_) {
+                OutputTransform ot = p.second;
+                for (int i = 0; i < 4; ++i) {
+                    ot.corners[i].x = anchorX + (p.second.corners[i].x - anchorX) * scaleX;
+                    ot.corners[i].y = anchorY + (p.second.corners[i].y - anchorY) * scaleY;
+                }
+                for (size_t i = 0; i < ot.grid_points.size() && i < p.second.grid_points.size(); ++i) {
+                    ot.grid_points[i].x = anchorX + (p.second.grid_points[i].x - anchorX) * scaleX;
+                    ot.grid_points[i].y = anchorY + (p.second.grid_points[i].y - anchorY) * scaleY;
+                }
+                ot.UpdateDerivedTransform();
+                batch.emplace_back(p.first, ot);
+            }
+            DisplayModel::Instance().UpdateSourceOutputsBatch(canvas->id, batch);
+            SyncRenderState();
+            return;
+        }
 
         if (activeTab == CanvasViewTab::Input) {
             if (active_handle_ == HandleType::Rotate) {
@@ -1820,63 +2635,194 @@ void InteractiveViewport::mouseMoveEvent(QMouseEvent* event) {
             DisplayModel::Instance().UpdateSourceOutput(canvas->id, selSrc->id, updated);
             SyncRenderState();
         }
-    } else if (drag_mode_ == DragMode::MoveCornerPin) {
-        if (active_pin_index_ >= 0 && active_pin_index_ < 4) {
-            float nx = orig_output_.corners[active_pin_index_].x + static_cast<float>(delta.x());
-            float ny = orig_output_.corners[active_pin_index_].y + static_cast<float>(delta.y());
-
-            if (snapActive) {
-                float ds = 0.0f, line = 0.0f;
-                if (FindBestSnapDelta({nx}, snapTargets.x, snapThresh, ds, line)) {
-                    nx += ds;
-                    active_snap_x_.push_back(line);
-                }
-                if (FindBestSnapDelta({ny}, snapTargets.y, snapThresh, ds, line)) {
-                    ny += ds;
-                    active_snap_y_.push_back(line);
-                }
-            }
-
-            OutputTransform updated = orig_output_;
-            updated.corners[active_pin_index_].x = nx;
-            updated.corners[active_pin_index_].y = ny;
-            updated.UpdateDerivedTransform();
+    } else if (drag_mode_ == DragMode::MovePoints) {
+        bool shiftDown = (event->modifiers() & Qt::ShiftModifier) != 0;
+        OutputTransform updated = orig_output_;
+        int sub = std::max(1, updated.subdivision);
+        int count = sub + 1;
+        if (sub > 1 && static_cast<int>(updated.grid_points.size()) != count * count) {
             updated.RebuildGridPoints();
+            orig_output_.grid_points = updated.grid_points;
+        }
+
+        bool onlyGridPoints = selected_corner_indices_.empty() && !selected_grid_indices_.empty();
+        if (onlyGridPoints && sub > 1 && shiftDown) {
+            // Constrain movement along perspective edge axes defined by the 4 main corner points
+            QPointF tl(orig_output_.corners[0].x, orig_output_.corners[0].y);
+            QPointF tr(orig_output_.corners[1].x, orig_output_.corners[1].y);
+            QPointF br(orig_output_.corners[2].x, orig_output_.corners[2].y);
+            QPointF bl(orig_output_.corners[3].x, orig_output_.corners[3].y);
+
+            int anchorIdx = (active_grid_index_ >= 0 && selected_grid_indices_.count(active_grid_index_))
+                                ? active_grid_index_
+                                : *selected_grid_indices_.begin();
+            int r0 = anchorIdx / count;
+            int c0 = anchorIdx % count;
+            double u0 = static_cast<double>(c0) / sub;
+            double v0 = static_cast<double>(r0) / sub;
+
+            QPointF dirU0 = (tr - tl) * (1.0 - v0) + (br - bl) * v0;
+            QPointF dirV0 = (bl - tl) * (1.0 - u0) + (br - tr) * u0;
+            double lenU0 = std::hypot(dirU0.x(), dirU0.y());
+            double lenV0 = std::hypot(dirV0.x(), dirV0.y());
+            QPointF unitU0 = (lenU0 > 1.0) ? (dirU0 / lenU0) : QPointF(1.0, 0.0);
+            QPointF unitV0 = (lenV0 > 1.0) ? (dirV0 / lenV0) : QPointF(0.0, 1.0);
+
+            double projU = QPointF::dotProduct(delta, unitU0);
+            double projV = QPointF::dotProduct(delta, unitV0);
+            bool lockHorizontal = (std::fabs(projU) >= std::fabs(projV));
+
+            if (lockHorizontal) {
+                double t = (lenU0 > 1.0) ? (projU / lenU0) : (projU / 100.0);
+                for (int idx : selected_grid_indices_) {
+                    if (idx < 0 || idx >= static_cast<int>(updated.grid_points.size())) continue;
+                    int r = idx / count;
+                    double vk = static_cast<double>(r) / sub;
+                    QPointF dirUk = (lenU0 > 1.0) ? ((tr - tl) * (1.0 - vk) + (br - bl) * vk) : QPointF(100.0, 0.0);
+                    QPointF shift = t * dirUk;
+                    updated.grid_points[idx].x = orig_output_.grid_points[idx].x + static_cast<float>(shift.x());
+                    updated.grid_points[idx].y = orig_output_.grid_points[idx].y + static_cast<float>(shift.y());
+                }
+            } else {
+                double t = (lenV0 > 1.0) ? (projV / lenV0) : (projV / 100.0);
+                for (int idx : selected_grid_indices_) {
+                    if (idx < 0 || idx >= static_cast<int>(updated.grid_points.size())) continue;
+                    int c = idx % count;
+                    double uk = static_cast<double>(c) / sub;
+                    QPointF dirVk = (lenV0 > 1.0) ? ((bl - tl) * (1.0 - uk) + (br - tr) * uk) : QPointF(0.0, 100.0);
+                    QPointF shift = t * dirVk;
+                    updated.grid_points[idx].x = orig_output_.grid_points[idx].x + static_cast<float>(shift.x());
+                    updated.grid_points[idx].y = orig_output_.grid_points[idx].y + static_cast<float>(shift.y());
+                }
+            }
             DisplayModel::Instance().UpdateSourceOutput(canvas->id, selSrc->id, updated);
             SyncRenderState();
+            return;
         }
-    } else if (drag_mode_ == DragMode::MoveGridPoint) {
-        if (active_grid_index_ >= 0 && active_grid_index_ < static_cast<int>(orig_output_.grid_points.size())) {
-            float nx = orig_output_.grid_points[active_grid_index_].x + static_cast<float>(delta.x());
-            float ny = orig_output_.grid_points[active_grid_index_].y + static_cast<float>(delta.y());
 
-            if (snapActive) {
+        float dx = static_cast<float>(delta.x());
+        float dy = static_cast<float>(delta.y());
+        if (shiftDown) {
+            if (std::fabs(dx) >= std::fabs(dy)) dy = 0.0f;
+            else dx = 0.0f;
+        } else if (snapActive) {
+            float anchorX = 0.0f, anchorY = 0.0f;
+            bool hasAnchor = false;
+            if (active_pin_index_ >= 0 && active_pin_index_ < 4) {
+                anchorX = orig_output_.corners[active_pin_index_].x + dx;
+                anchorY = orig_output_.corners[active_pin_index_].y + dy;
+                hasAnchor = true;
+            } else if (active_grid_index_ >= 0 && active_grid_index_ < static_cast<int>(orig_output_.grid_points.size())) {
+                anchorX = orig_output_.grid_points[active_grid_index_].x + dx;
+                anchorY = orig_output_.grid_points[active_grid_index_].y + dy;
+                hasAnchor = true;
+            }
+            if (hasAnchor) {
                 float ds = 0.0f, line = 0.0f;
-                if (FindBestSnapDelta({nx}, snapTargets.x, snapThresh, ds, line)) {
-                    nx += ds;
+                if (FindBestSnapDelta({anchorX}, snapTargets.x, snapThresh, ds, line)) {
+                    dx += ds;
                     active_snap_x_.push_back(line);
                 }
-                if (FindBestSnapDelta({ny}, snapTargets.y, snapThresh, ds, line)) {
-                    ny += ds;
+                if (FindBestSnapDelta({anchorY}, snapTargets.y, snapThresh, ds, line)) {
+                    dy += ds;
                     active_snap_y_.push_back(line);
                 }
             }
-
-            OutputTransform updated = orig_output_;
-            updated.grid_points[active_grid_index_].x = nx;
-            updated.grid_points[active_grid_index_].y = ny;
-            DisplayModel::Instance().UpdateSourceOutput(canvas->id, selSrc->id, updated);
-            SyncRenderState();
         }
+
+        for (int ci : selected_corner_indices_) {
+            if (ci >= 0 && ci < 4) {
+                updated.corners[ci].x = orig_output_.corners[ci].x + dx;
+                updated.corners[ci].y = orig_output_.corners[ci].y + dy;
+            }
+        }
+
+        if (sub > 1 && static_cast<int>(updated.grid_points.size()) == count * count) {
+            float dcx[4], dcy[4];
+            for (int i = 0; i < 4; ++i) {
+                dcx[i] = updated.corners[i].x - orig_output_.corners[i].x;
+                dcy[i] = updated.corners[i].y - orig_output_.corners[i].y;
+            }
+            for (int r = 0; r < count; ++r) {
+                float v = static_cast<float>(r) / static_cast<float>(sub);
+                for (int c = 0; c < count; ++c) {
+                    int idx = r * count + c;
+                    if (selected_grid_indices_.count(idx)) {
+                        updated.grid_points[idx].x = orig_output_.grid_points[idx].x + dx;
+                        updated.grid_points[idx].y = orig_output_.grid_points[idx].y + dy;
+                    } else if (!selected_corner_indices_.empty()) {
+                        float u = static_cast<float>(c) / static_cast<float>(sub);
+                        float w0 = (1.0f - u) * (1.0f - v);
+                        float w1 = u * (1.0f - v);
+                        float w2 = u * v;
+                        float w3 = (1.0f - u) * v;
+                        updated.grid_points[idx].x = orig_output_.grid_points[idx].x + w0 * dcx[0] + w1 * dcx[1] + w2 * dcx[2] + w3 * dcx[3];
+                        updated.grid_points[idx].y = orig_output_.grid_points[idx].y + w0 * dcy[0] + w1 * dcy[1] + w2 * dcy[2] + w3 * dcy[3];
+                    }
+                }
+            }
+        }
+
+        if (!selected_corner_indices_.empty()) {
+            updated.UpdateDerivedTransform();
+        }
+        DisplayModel::Instance().UpdateSourceOutput(canvas->id, selSrc->id, updated);
+        SyncRenderState();
     }
 }
 
 void InteractiveViewport::mouseReleaseEvent(QMouseEvent*) {
+    if (!drag_moved_) {
+        if (!pending_click_deselect_id_.empty()) {
+            DisplayModel::Instance().SelectSource(pending_click_deselect_id_);
+        } else if (pending_click_deselect_corner_ >= 0) {
+            selected_corner_indices_.clear();
+            selected_grid_indices_.clear();
+            selected_corner_indices_.insert(pending_click_deselect_corner_);
+        } else if (pending_click_deselect_grid_ >= 0) {
+            selected_corner_indices_.clear();
+            selected_grid_indices_.clear();
+            selected_grid_indices_.insert(pending_click_deselect_grid_);
+        } else if (marquee_active_ && !marquee_additive_) {
+            selected_corner_indices_.clear();
+            selected_grid_indices_.clear();
+            DisplayModel::Instance().ClearSelection();
+        }
+    } else if (marquee_active_ && !marquee_additive_) {
+        auto* canvas = DisplayModel::Instance().GetActiveCanvas();
+        auto* selSrc = DisplayModel::Instance().GetSelectedSource();
+        if (canvas && DisplayModel::Instance().GetActiveTab() == CanvasViewTab::Output &&
+            DisplayModel::Instance().GetEditMode() == OutputEditMode::EditPoint &&
+            selSrc && selected_corner_indices_.empty() && selected_grid_indices_.empty()) {
+            QPolygonF marqueePoly(marquee_rect_canvas_);
+            std::vector<std::string> hitFrames;
+            for (const auto& s : canvas->sources) {
+                if (s.visible && IsFrameType(s.type) && FrameOutputPolygon(s.output).intersects(marqueePoly)) {
+                    hitFrames.push_back(s.id);
+                }
+            }
+            if (hitFrames.empty()) {
+                DisplayModel::Instance().ClearSelection();
+            } else {
+                DisplayModel::Instance().SetSelectedSources(hitFrames, hitFrames.front());
+            }
+        }
+    }
+
     drag_mode_ = DragMode::None;
     active_handle_ = HandleType::None;
     active_pin_index_ = -1;
     active_grid_index_ = -1;
+    marquee_active_ = false;
+    marquee_additive_ = false;
+    marquee_toggle_ = false;
     drag_undo_pushed_ = false;
+    drag_moved_ = false;
+    pending_click_deselect_id_.clear();
+    pending_click_deselect_corner_ = -1;
+    pending_click_deselect_grid_ = -1;
+    orig_multi_inputs_.clear();
+    orig_multi_outputs_.clear();
     active_snap_x_.clear();
     active_snap_y_.clear();
     setCursor((is_space_down_ || is_hand_tool_mode_) ? Qt::OpenHandCursor : Qt::ArrowCursor);
@@ -1889,6 +2835,15 @@ void InteractiveViewport::contextMenuEvent(QContextMenuEvent* event) {
 
     QPointF canvasPt = WidgetToCanvas(QPointF(event->pos()));
     CanvasViewTab activeTab = DisplayModel::Instance().GetActiveTab();
+    const auto& curSelIds = DisplayModel::Instance().GetSelectedSourceIds();
+
+    auto selectHitOrPreserve = [&](const std::string& hitId) {
+        if (IsIdInList(curSelIds, hitId) && curSelIds.size() > 1) {
+            DisplayModel::Instance().SetSelectedSources(curSelIds, hitId);
+        } else {
+            DisplayModel::Instance().SelectSource(hitId);
+        }
+    };
 
     if (activeTab == CanvasViewTab::Input) {
         bool selectedUnderCursor = false;
@@ -1897,7 +2852,7 @@ void InteractiveViewport::contextMenuEvent(QContextMenuEvent* event) {
             auto* f = *it;
             if (!f || !f->visible) continue;
             if (QRectF(f->input.x, f->input.y, f->input.width, f->input.height).contains(canvasPt)) {
-                DisplayModel::Instance().SelectSource(f->id);
+                selectHitOrPreserve(f->id);
                 selectedUnderCursor = true;
                 break;
             }
@@ -1909,7 +2864,7 @@ void InteractiveViewport::contextMenuEvent(QContextMenuEvent* event) {
                 if (!in || !in->visible) continue;
                 QPointF local = CanvasToLocalInput(in->input, canvasPt);
                 if (QRectF(-in->input.width * 0.5f, -in->input.height * 0.5f, in->input.width, in->input.height).contains(local)) {
-                    DisplayModel::Instance().SelectSource(in->id);
+                    selectHitOrPreserve(in->id);
                     break;
                 }
             }
@@ -1919,22 +2874,40 @@ void InteractiveViewport::contextMenuEvent(QContextMenuEvent* event) {
         for (auto it = frames.rbegin(); it != frames.rend(); ++it) {
             auto* f = *it;
             if (!f || !f->visible) continue;
-            QPolygonF poly;
-            for (int i = 0; i < 4; ++i) poly << QPointF(f->output.corners[i].x, f->output.corners[i].y);
-            if (poly.containsPoint(canvasPt, Qt::OddEvenFill)) {
-                DisplayModel::Instance().SelectSource(f->id);
+            if (FrameOutputPolygon(f->output).containsPoint(canvasPt, Qt::OddEvenFill)) {
+                selectHitOrPreserve(f->id);
                 break;
             }
         }
     }
 
     auto* selSrc = DisplayModel::Instance().GetSelectedSource();
+    std::vector<std::string> selIds = DisplayModel::Instance().GetSelectedSourceIds();
     QMenu menu(window() ? window() : this);
 
     if (selSrc) {
         std::string cid = canvas->id;
         std::string sid = selSrc->id;
         bool editable = !selSrc->locked;
+
+        if (activeTab == CanvasViewTab::Output && IsFrameType(selSrc->type)) {
+            std::vector<std::string> targets = selIds.empty() ? std::vector<std::string>{sid} : selIds;
+            bool anyUnlockedFrame = false;
+            for (const auto& tId : targets) {
+                auto* s = DisplayModel::Instance().GetSourceById(cid, tId);
+                if (s && IsFrameType(s->type) && !s->locked) anyUnlockedFrame = true;
+            }
+            QAction* actMatchTop = menu.addAction("Match Input", [cid, targets]() {
+                for (const auto& tId : targets) {
+                    auto* s = DisplayModel::Instance().GetSourceById(cid, tId);
+                    if (s && IsFrameType(s->type) && !s->locked) {
+                        DisplayModel::Instance().MatchFrameOutputToInput(cid, tId);
+                    }
+                }
+            });
+            actMatchTop->setEnabled(anyUnlockedFrame);
+            menu.addSeparator();
+        }
 
         auto* transformMenu = menu.addMenu("Transform");
         QAction* actReset = transformMenu->addAction("Reset Transform (Ctrl+R)", [cid, sid]() {
@@ -2015,10 +2988,14 @@ void InteractiveViewport::contextMenuEvent(QContextMenuEvent* event) {
         });
 
         menu.addSeparator();
-        QAction* actDel = menu.addAction("Remove (Del)", [cid, sid]() {
-            DisplayModel::Instance().RemoveSource(cid, sid);
+        QAction* actDel = menu.addAction("Remove (Del)", [cid, sid, selIds]() {
+            if (selIds.size() > 1) {
+                DisplayModel::Instance().RemoveSelectedSources(cid);
+            } else {
+                DisplayModel::Instance().RemoveSource(cid, sid);
+            }
         });
-        actDel->setEnabled(editable);
+        actDel->setEnabled(editable || selIds.size() > 1);
     } else {
         QAction* actPaste = menu.addAction("Paste (Ctrl+V)", [cid = canvas->id]() {
             DisplayModel::Instance().PasteSource(cid);

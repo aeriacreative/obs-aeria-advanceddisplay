@@ -44,10 +44,15 @@ public:
     const CanvasSource* GetSelectedSource() const;
     CanvasSource* GetSourceById(const std::string& canvasId, const std::string& sourceId);
     void SelectSource(const std::string& sourceId);
+    void SetSelectedSources(const std::vector<std::string>& sourceIds, const std::string& primaryId = "");
+    void ClearSelection();
     const std::string& GetSelectedSourceId() const { return selected_source_id_; }
+    const std::vector<std::string>& GetSelectedSourceIds() const { return selected_source_ids_; }
+    bool IsSourceSelected(const std::string& sourceId) const;
 
     std::string AddSource(const std::string& canvasId, SourceType type, const std::string& name = "", const std::string& targetName = "");
     bool RemoveSource(const std::string& canvasId, const std::string& sourceId);
+    bool RemoveSelectedSources(const std::string& canvasId);
     bool RenameSource(const std::string& canvasId, const std::string& sourceId, const std::string& newName);
     std::string DuplicateSource(const std::string& canvasId, const std::string& sourceId);
     void CopySource(const std::string& canvasId, const std::string& sourceId);
@@ -60,9 +65,14 @@ public:
     void ResetSourceTransform(const std::string& canvasId, const std::string& sourceId);
     void FitSourceToCanvas(const std::string& canvasId, const std::string& sourceId, bool stretch = false);
     void CenterSourceInCanvas(const std::string& canvasId, const std::string& sourceId);
+    bool MatchFrameOutputToInput(const std::string& canvasId, const std::string& sourceId);
 
     void UpdateSourceInput(const std::string& canvasId, const std::string& sourceId, const InputTransform& input);
     void UpdateSourceOutput(const std::string& canvasId, const std::string& sourceId, const OutputTransform& output);
+    void UpdateSourceInputsBatch(const std::string& canvasId,
+                                 const std::vector<std::pair<std::string, InputTransform>>& updates);
+    void UpdateSourceOutputsBatch(const std::string& canvasId,
+                                  const std::vector<std::pair<std::string, OutputTransform>>& updates);
 
     // View tab & modes
     CanvasViewTab GetActiveTab() const { return active_tab_; }
@@ -99,8 +109,9 @@ private:
 
     DisplayConfig config_;
     std::string selected_source_id_;
+    std::vector<std::string> selected_source_ids_;
     CanvasViewTab active_tab_ = CanvasViewTab::Input;
-    OutputEditMode edit_mode_ = OutputEditMode::EditPoint;
+    OutputEditMode edit_mode_ = OutputEditMode::Transform;
 
     // Undo / Redo stack of serialized states
     std::vector<std::string> undo_stack_;

@@ -2,16 +2,80 @@
 #include "core/display-model.hpp"
 #include <QVBoxLayout>
 #include <QHBoxLayout>
+#include <QAbstractItemView>
+#include <QApplication>
+#include <QCheckBox>
 #include <QInputDialog>
+#include <QItemSelectionModel>
 #include <QMenu>
+#include <QMouseEvent>
 #include <QCursor>
 #include <QShortcut>
 #include <QKeySequence>
 #include <obs-frontend-api.h>
+#include <algorithm>
 
 namespace AeriaDisplay {
 
 namespace {
+
+void SyncModelFromLists(QListWidget* activeList, QListWidget* otherList,
+                        QListWidget* framesList, QListWidget* inputsList, bool& updating) {
+    if (updating) return;
+    bool ctrlHeld = (QApplication::keyboardModifiers() & Qt::ControlModifier) != 0;
+    if (!ctrlHeld && activeList && !activeList->selectedItems().isEmpty() && otherList) {
+        updating = true;
+        otherList->clearSelection();
+        otherList->setCurrentItem(nullptr, QItemSelectionModel::NoUpdate);
+        updating = false;
+    }
+    std::vector<std::string> ids;
+    auto collectFrom = [&ids](QListWidget* list) {
+        for (int i = 0; i < list->count(); ++i) {
+            auto* it = list->item(i);
+            if (it && it->isSelected()) {
+                ids.push_back(it->data(Qt::UserRole).toString().toStdString());
+            }
+        }
+    };
+    collectFrom(framesList);
+    collectFrom(inputsList);
+    if (ids.empty()) {
+        DisplayModel::Instance().ClearSelection();
+        return;
+    }
+    std::string primaryId = ids.front();
+    if (activeList) {
+        if (auto* cur = activeList->currentItem(); cur && cur->isSelected()) {
+            primaryId = cur->data(Qt::UserRole).toString().toStdString();
+        }
+    }
+    DisplayModel::Instance().SetSelectedSources(ids, primaryId);
+}
+
+void SyncListsFromModel(QListWidget* framesList, QListWidget* inputsList) {
+    if (!framesList || !inputsList) return;
+    const auto& selIds = DisplayModel::Instance().GetSelectedSourceIds();
+    const std::string& primaryId = DisplayModel::Instance().GetSelectedSourceId();
+    auto syncOne = [&](QListWidget* list) {
+        list->clearSelection();
+        QListWidgetItem* primaryItem = nullptr;
+        for (int i = 0; i < list->count(); ++i) {
+            auto* it = list->item(i);
+            std::string sid = it->data(Qt::UserRole).toString().toStdString();
+            bool isSel = std::find(selIds.begin(), selIds.end(), sid) != selIds.end();
+            if (isSel) {
+                it->setSelected(true);
+                if (sid == primaryId || !primaryItem) {
+                    primaryItem = it;
+                }
+            }
+        }
+        list->setCurrentItem(primaryItem, QItemSelectionModel::NoUpdate);
+    };
+    syncOne(framesList);
+    syncOne(inputsList);
+}
 
 QString SourceTypeBadgeText(SourceType type) {
     switch (type) {
@@ -31,18 +95,20 @@ QWidget* CreateSourceRowWidget(QListWidget* parentList,
                                const QString& displayText)
 {
     auto* row = new QWidget(parentList);
+    row->setObjectName("aeriaSourceRow");
     row->setAttribute(Qt::WA_TranslucentBackground);
-    row->setStyleSheet("QWidget { background: transparent; }");
+    row->setStyleSheet("#aeriaSourceRow { background: transparent; }");
 
     auto* layout = new QHBoxLayout(row);
-    layout->setContentsMargins(6, 2, 4, 2);
+    layout->setContentsMargins(6, 2, 2, 2);
     layout->setSpacing(6);
 
     auto* badge = new QLabel(SourceTypeBadgeText(src.type), row);
+    badge->setObjectName("aeriaSourceBadge");
     badge->setFixedSize(48, 20);
     badge->setAlignment(Qt::AlignCenter);
     badge->setFrameShape(QFrame::StyledPanel);
-    badge->setStyleSheet("background: transparent;");
+    badge->setStyleSheet("#aeriaSourceBadge { background: transparent; }");
     badge->setEnabled(src.visible);
     QFont badgeFont = badge->font();
     badgeFont.setPointSize(7);
@@ -51,35 +117,49 @@ QWidget* CreateSourceRowWidget(QListWidget* parentList,
     layout->addWidget(badge);
 
     auto* nameLabel = new QLabel(displayText, row);
+    nameLabel->setObjectName("aeriaSourceName");
     nameLabel->setMinimumWidth(20);
     nameLabel->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    nameLabel->setAttribute(Qt::WA_TranslucentBackground);
     nameLabel->setToolTip(displayText);
-    nameLabel->setStyleSheet("background: transparent;");
+    nameLabel->setStyleSheet("#aeriaSourceName { background: transparent; }");
     nameLabel->setEnabled(src.visible);
     QFont nameFont = nameLabel->font();
     if (isFrame) nameFont.setBold(true);
     nameLabel->setFont(nameFont);
     layout->addWidget(nameLabel, 1);
 
-    auto* btnEye = new MiniIconButton(
-        src.visible ? MiniIconButton::IconType::EyeVisible : MiniIconButton::IconType::EyeHidden,
-        row, true);
-    btnEye->setFocusPolicy(Qt::NoFocus);
-    btnEye->setToolTip(src.visible ? "Hide" : "Show");
-    QObject::connect(btnEye, &QAbstractButton::clicked, row, [canvasId, sid = src.id, nextVis = !src.visible]() {
-        DisplayModel::Instance().SetSourceVisible(canvasId, sid, nextVis);
+    auto* vis = new QCheckBox(row);
+    vis->setProperty("class", "checkbox-icon indicator-visibility");
+    vis->setChecked(src.visible);
+    vis->setFocusPolicy(Qt::NoFocus);
+    vis->setCursor(Qt::PointingHandCursor);
+    vis->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Preferred);
+    vis->setToolTip(src.visible ? "Hide" : "Show");
+#ifdef __APPLE__
+    vis->setAttribute(Qt::WA_LayoutUsesWidgetRect);
+#endif
+    RepolishWidget(vis);
+    QObject::connect(vis, &QCheckBox::toggled, row, [canvasId, sid = src.id](bool checked) {
+        DisplayModel::Instance().SetSourceVisible(canvasId, sid, checked);
     });
-    layout->addWidget(btnEye);
+    layout->addWidget(vis);
 
-    auto* btnLock = new MiniIconButton(
-        src.locked ? MiniIconButton::IconType::LockClosed : MiniIconButton::IconType::LockOpen,
-        row, true);
-    btnLock->setFocusPolicy(Qt::NoFocus);
-    btnLock->setToolTip(src.locked ? "Unlock" : "Lock");
-    QObject::connect(btnLock, &QAbstractButton::clicked, row, [canvasId, sid = src.id, nextLock = !src.locked]() {
-        DisplayModel::Instance().SetSourceLocked(canvasId, sid, nextLock);
+    auto* lock = new QCheckBox(row);
+    lock->setProperty("class", "checkbox-icon indicator-lock");
+    lock->setChecked(src.locked);
+    lock->setFocusPolicy(Qt::NoFocus);
+    lock->setCursor(Qt::PointingHandCursor);
+    lock->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Preferred);
+    lock->setToolTip(src.locked ? "Unlock" : "Lock");
+#ifdef __APPLE__
+    lock->setAttribute(Qt::WA_LayoutUsesWidgetRect);
+#endif
+    RepolishWidget(lock);
+    QObject::connect(lock, &QCheckBox::toggled, row, [canvasId, sid = src.id](bool checked) {
+        DisplayModel::Instance().SetSourceLocked(canvasId, sid, checked);
     });
-    layout->addWidget(btnLock);
+    layout->addWidget(lock);
 
     return row;
 }
@@ -94,33 +174,10 @@ SourcesListWidget::SourcesListWidget(QWidget* parent) : QWidget(parent) {
     connect(&DisplayModel::Instance(), &DisplayModel::SourceListChanged, this, &SourcesListWidget::RefreshList);
     connect(&DisplayModel::Instance(), &DisplayModel::ActiveCanvasChanged, this, &SourcesListWidget::RefreshList);
     connect(&DisplayModel::Instance(), &DisplayModel::ConfigChanged, this, &SourcesListWidget::RefreshList);
-    connect(&DisplayModel::Instance(), &DisplayModel::SelectedSourceChanged, this, [this](const std::string& sid) {
+    connect(&DisplayModel::Instance(), &DisplayModel::SelectedSourceChanged, this, [this](const std::string&) {
         if (updating_) return;
         updating_ = true;
-        if (sid.empty()) {
-            framesList_->clearSelection();
-            inputsList_->clearSelection();
-            updating_ = false;
-            return;
-        }
-        bool found = false;
-        for (int i = 0; i < framesList_->count(); ++i) {
-            if (framesList_->item(i)->data(Qt::UserRole).toString().toStdString() == sid) {
-                framesList_->setCurrentRow(i);
-                inputsList_->clearSelection();
-                found = true;
-                break;
-            }
-        }
-        if (!found) {
-            for (int i = 0; i < inputsList_->count(); ++i) {
-                if (inputsList_->item(i)->data(Qt::UserRole).toString().toStdString() == sid) {
-                    inputsList_->setCurrentRow(i);
-                    framesList_->clearSelection();
-                    break;
-                }
-            }
-        }
+        SyncListsFromModel(framesList_, inputsList_);
         updating_ = false;
     });
 }
@@ -136,34 +193,22 @@ void SourcesListWidget::SetupUI() {
 
     // Upper Zone: FRAMES (inherits active OBS theme)
     framesList_ = new QListWidget(this);
+    framesList_->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    framesList_->viewport()->installEventFilter(this);
     framesList_->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(framesList_, &QListWidget::itemSelectionChanged, this, [this]() {
-        if (updating_) return;
-        auto* item = framesList_->currentItem();
-        if (item) {
-            updating_ = true;
-            inputsList_->clearSelection();
-            updating_ = false;
-            std::string sid = item->data(Qt::UserRole).toString().toStdString();
-            DisplayModel::Instance().SelectSource(sid);
-        }
+        SyncModelFromLists(framesList_, inputsList_, framesList_, inputsList_, updating_);
     });
     connect(framesList_, &QListWidget::itemDoubleClicked, this, &SourcesListWidget::OnItemDoubleClicked);
     connect(framesList_, &QListWidget::customContextMenuRequested, this, &SourcesListWidget::OnFramesContextMenu);
 
     // Lower Zone: INPUT SOURCES (inherits active OBS theme)
     inputsList_ = new QListWidget(this);
+    inputsList_->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    inputsList_->viewport()->installEventFilter(this);
     inputsList_->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(inputsList_, &QListWidget::itemSelectionChanged, this, [this]() {
-        if (updating_) return;
-        auto* item = inputsList_->currentItem();
-        if (item) {
-            updating_ = true;
-            framesList_->clearSelection();
-            updating_ = false;
-            std::string sid = item->data(Qt::UserRole).toString().toStdString();
-            DisplayModel::Instance().SelectSource(sid);
-        }
+        SyncModelFromLists(inputsList_, framesList_, framesList_, inputsList_, updating_);
     });
     connect(inputsList_, &QListWidget::itemDoubleClicked, this, &SourcesListWidget::OnItemDoubleClicked);
     connect(inputsList_, &QListWidget::customContextMenuRequested, this, &SourcesListWidget::OnInputsContextMenu);
@@ -220,10 +265,6 @@ void SourcesListWidget::RefreshList() {
         return;
     }
 
-    const std::string& selId = DisplayModel::Instance().GetSelectedSourceId();
-    int frameSel = -1;
-    int inputSel = -1;
-
     // Populate Frames (Upper Zone)
     auto frames = canvas->GetFrames();
     for (size_t i = 0; i < frames.size(); ++i) {
@@ -233,9 +274,6 @@ void SourcesListWidget::RefreshList() {
         item->setSizeHint(QSize(0, 28));
         framesList_->setItemWidget(
             item, CreateSourceRowWidget(framesList_, canvas->id, *f, true, QString::fromStdString(f->name)));
-        if (f->id == selId) {
-            frameSel = static_cast<int>(i);
-        }
     }
 
     // Populate Inputs (Lower Zone)
@@ -251,17 +289,38 @@ void SourcesListWidget::RefreshList() {
         item->setSizeHint(QSize(0, 28));
         inputsList_->setItemWidget(
             item, CreateSourceRowWidget(inputsList_, canvas->id, *in, false, label));
-        if (in->id == selId) {
-            inputSel = static_cast<int>(i);
-        }
     }
 
-    if (frameSel >= 0) {
-        framesList_->setCurrentRow(frameSel);
-    } else if (inputSel >= 0) {
-        inputsList_->setCurrentRow(inputSel);
-    }
+    SyncListsFromModel(framesList_, inputsList_);
     updating_ = false;
+}
+
+bool SourcesListWidget::eventFilter(QObject* watched, QEvent* event) {
+    if (event->type() == QEvent::MouseButtonPress) {
+        auto* me = static_cast<QMouseEvent*>(event);
+        QListWidget* list = nullptr;
+        if (watched == framesList_->viewport()) list = framesList_;
+        else if (watched == inputsList_->viewport()) list = inputsList_;
+        if (list) {
+            auto* item = list->itemAt(me->pos());
+            if (!item) {
+                bool additive = (me->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier)) != 0;
+                if (!additive) {
+                    updating_ = true;
+                    framesList_->clearSelection();
+                    framesList_->setCurrentItem(nullptr, QItemSelectionModel::NoUpdate);
+                    inputsList_->clearSelection();
+                    inputsList_->setCurrentItem(nullptr, QItemSelectionModel::NoUpdate);
+                    updating_ = false;
+                    DisplayModel::Instance().ClearSelection();
+                    if (me->button() == Qt::LeftButton) {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    return QWidget::eventFilter(watched, event);
 }
 
 void SourcesListWidget::PopulateAddMenu(QMenu* menu) {
@@ -325,7 +384,7 @@ void SourcesListWidget::PopulateAddMenu(QMenu* menu) {
 }
 
 void SourcesListWidget::OnAddSourceMenu() {
-    QMenu menu(this);
+    QMenu menu(window() ? window() : this);
     PopulateAddMenu(&menu);
     menu.exec(QCursor::pos());
 }
@@ -333,6 +392,12 @@ void SourcesListWidget::OnAddSourceMenu() {
 void SourcesListWidget::OnDeleteSource() {
     auto* canvas = DisplayModel::Instance().GetActiveCanvas();
     if (!canvas) return;
+
+    const auto& selIds = DisplayModel::Instance().GetSelectedSourceIds();
+    if (selIds.size() > 1) {
+        DisplayModel::Instance().RemoveSelectedSources(canvas->id);
+        return;
+    }
 
     std::string selId = DisplayModel::Instance().GetSelectedSourceId();
     if (!selId.empty()) {
@@ -372,6 +437,11 @@ void SourcesListWidget::SetupShortcuts() {
         bindOn(list, QKeySequence(QKeySequence::Copy), &SourcesListWidget::OnCopySource);
         bindOn(list, QKeySequence(QKeySequence::Paste), &SourcesListWidget::OnPasteSource);
         bindOn(list, QKeySequence("Ctrl+D"), &SourcesListWidget::OnDuplicateSource);
+        auto* scEsc = new QShortcut(QKeySequence(Qt::Key_Escape), list);
+        scEsc->setContext(Qt::WidgetWithChildrenShortcut);
+        connect(scEsc, &QShortcut::activated, this, []() {
+            DisplayModel::Instance().ClearSelection();
+        });
     }
 }
 
@@ -421,8 +491,15 @@ void SourcesListWidget::OnToggleVisibility() {
     if (!canvas) return;
     std::string selId = DisplayModel::Instance().GetSelectedSourceId();
     auto* src = DisplayModel::Instance().GetSourceById(canvas->id, selId);
-    if (src) {
-        DisplayModel::Instance().SetSourceVisible(canvas->id, selId, !src->visible);
+    if (!src) return;
+    bool nextVis = !src->visible;
+    const auto& selIds = DisplayModel::Instance().GetSelectedSourceIds();
+    if (selIds.size() > 1) {
+        for (const auto& id : selIds) {
+            DisplayModel::Instance().SetSourceVisible(canvas->id, id, nextVis);
+        }
+    } else {
+        DisplayModel::Instance().SetSourceVisible(canvas->id, selId, nextVis);
     }
 }
 
@@ -431,8 +508,15 @@ void SourcesListWidget::OnToggleLock() {
     if (!canvas) return;
     std::string selId = DisplayModel::Instance().GetSelectedSourceId();
     auto* src = DisplayModel::Instance().GetSourceById(canvas->id, selId);
-    if (src) {
-        DisplayModel::Instance().SetSourceLocked(canvas->id, selId, !src->locked);
+    if (!src) return;
+    bool nextLock = !src->locked;
+    const auto& selIds = DisplayModel::Instance().GetSelectedSourceIds();
+    if (selIds.size() > 1) {
+        for (const auto& id : selIds) {
+            DisplayModel::Instance().SetSourceLocked(canvas->id, id, nextLock);
+        }
+    } else {
+        DisplayModel::Instance().SetSourceLocked(canvas->id, selId, nextLock);
     }
 }
 
@@ -450,18 +534,33 @@ void SourcesListWidget::ShowContextMenuForList(QListWidget* list, const QPoint& 
 
     auto* item = list->itemAt(pos);
     if (item) {
-        list->setCurrentItem(item);
         std::string sid = item->data(Qt::UserRole).toString().toStdString();
-        DisplayModel::Instance().SelectSource(sid);
+        if (!DisplayModel::Instance().IsSourceSelected(sid)) {
+            updating_ = true;
+            QListWidget* other = (list == framesList_) ? inputsList_ : framesList_;
+            other->clearSelection();
+            other->setCurrentItem(nullptr, QItemSelectionModel::NoUpdate);
+            list->clearSelection();
+            item->setSelected(true);
+            list->setCurrentItem(item, QItemSelectionModel::NoUpdate);
+            updating_ = false;
+            DisplayModel::Instance().SelectSource(sid);
+        } else {
+            DisplayModel::Instance().SetSelectedSources(DisplayModel::Instance().GetSelectedSourceIds(), sid);
+        }
     }
 
-    QMenu menu(this);
+    QMenu menu(window() ? window() : this);
 
     auto* addSub = menu.addMenu("Add");
     PopulateAddMenu(addSub);
 
     std::string selId = item ? item->data(Qt::UserRole).toString().toStdString() : std::string();
     auto* src = (!selId.empty()) ? DisplayModel::Instance().GetSourceById(canvas->id, selId) : nullptr;
+    std::vector<std::string> targetIds = DisplayModel::Instance().GetSelectedSourceIds();
+    if (targetIds.empty() && !selId.empty()) {
+        targetIds.push_back(selId);
+    }
 
     menu.addSeparator();
 
@@ -482,6 +581,28 @@ void SourcesListWidget::ShowContextMenuForList(QListWidget* list, const QPoint& 
 
         auto* transformMenu = menu.addMenu("Transform");
         bool editable = !src->locked;
+
+        bool hasFrame = false;
+        bool hasUnlockedFrame = false;
+        for (const auto& tId : targetIds) {
+            auto* ts = DisplayModel::Instance().GetSourceById(canvas->id, tId);
+            if (ts && ts->type == SourceType::Frame) {
+                hasFrame = true;
+                if (!ts->locked) hasUnlockedFrame = true;
+            }
+        }
+        if (hasFrame) {
+            QAction* actMatch = transformMenu->addAction("Match Input", [cid = canvas->id, targetIds]() {
+                for (const auto& tId : targetIds) {
+                    auto* s = DisplayModel::Instance().GetSourceById(cid, tId);
+                    if (s && s->type == SourceType::Frame && !s->locked) {
+                        DisplayModel::Instance().MatchFrameOutputToInput(cid, tId);
+                    }
+                }
+            });
+            actMatch->setEnabled(hasUnlockedFrame);
+            transformMenu->addSeparator();
+        }
 
         QAction* actReset = transformMenu->addAction("Reset Transform", [cid = canvas->id, sid = src->id]() {
             DisplayModel::Instance().ResetSourceTransform(cid, sid);

@@ -36,6 +36,59 @@ namespace {
         return sid;
     }
 
+    bool SourceNameExists(const VirtualCanvas& canvas, const std::string& candidate) {
+        for (const auto& s : canvas.sources) {
+            if (s.name == candidate) return true;
+        }
+        return false;
+    }
+
+    std::string NextUniqueFrameName(const VirtualCanvas& canvas) {
+        int idx = 1;
+        while (SourceNameExists(canvas, "Frame " + std::to_string(idx))) {
+            ++idx;
+        }
+        return "Frame " + std::to_string(idx);
+    }
+
+    std::string NextUniqueCanvasName(const DisplayConfig& cfg) {
+        auto exists = [&cfg](const std::string& name) {
+            for (const auto& c : cfg.canvases) {
+                if (c.name == name) return true;
+            }
+            return false;
+        };
+        if (!exists("New Canvas")) return "New Canvas";
+        int idx = 2;
+        while (exists("New Canvas " + std::to_string(idx))) {
+            ++idx;
+        }
+        return "New Canvas " + std::to_string(idx);
+    }
+
+    std::string NextDuplicateFrameName(const VirtualCanvas& canvas, const std::string& origName) {
+        if (origName.empty() || origName.rfind("Frame", 0) == 0 || origName.rfind("FRAME", 0) == 0) {
+            return NextUniqueFrameName(canvas);
+        }
+        std::string base = origName;
+        while (base.size() >= 5 && base.compare(base.size() - 5, 5, " Copy") == 0) {
+            base.erase(base.size() - 5);
+        }
+        size_t sp = base.find_last_of(' ');
+        if (sp != std::string::npos && sp + 1 < base.size()) {
+            bool allDigits = true;
+            for (size_t k = sp + 1; k < base.size(); ++k) {
+                if (base[k] < '0' || base[k] > '9') { allDigits = false; break; }
+            }
+            if (allDigits) base.erase(sp);
+        }
+        int idx = 2;
+        while (SourceNameExists(canvas, base + " " + std::to_string(idx))) {
+            ++idx;
+        }
+        return base + " " + std::to_string(idx);
+    }
+
     void QueryNativeSourceDimensions(const CanvasSource& cs, const VirtualCanvas& canvas, float& outW, float& outH) {
         outW = static_cast<float>(canvas.width);
         outH = static_cast<float>(canvas.height);
@@ -73,10 +126,9 @@ void DisplayModel::InitDefault(uint32_t width, uint32_t height) {
         config_ = DisplaySerializer::CreateDefaultConfig(width, height);
         if (!config_.canvases.empty()) {
             config_.active_canvas_id = config_.canvases[0].id;
-            if (!config_.canvases[0].sources.empty()) {
-                selected_source_id_ = config_.canvases[0].sources[0].id;
-            }
         }
+        selected_source_id_.clear();
+        selected_source_ids_.clear();
     }
     undo_stack_.clear();
     redo_stack_.clear();
@@ -99,15 +151,8 @@ bool DisplayModel::LoadFromConfig(const DisplayConfig& config) {
             }
             if (!found) config_.active_canvas_id = config_.canvases[0].id;
         }
-        VirtualCanvas* activeCanvas = nullptr;
-        for (auto& c : config_.canvases) {
-            if (c.id == config_.active_canvas_id) { activeCanvas = &c; break; }
-        }
-        if (activeCanvas && !activeCanvas->sources.empty()) {
-            selected_source_id_ = activeCanvas->sources[0].id;
-        } else {
-            selected_source_id_.clear();
-        }
+        selected_source_id_.clear();
+        selected_source_ids_.clear();
     }
 
     undo_stack_.clear();
@@ -118,7 +163,7 @@ bool DisplayModel::LoadFromConfig(const DisplayConfig& config) {
     emit CanvasListChanged();
     emit ActiveCanvasChanged(config_.active_canvas_id);
     emit SourceListChanged();
-    emit SelectedSourceChanged(selected_source_id_);
+    emit SelectedSourceChanged("");
     return true;
 }
 
@@ -154,15 +199,11 @@ bool DisplayModel::GetCanvasSnapshot(const std::string& id, VirtualCanvas& outCa
 void DisplayModel::SetActiveCanvas(const std::string& id) {
     if (config_.active_canvas_id != id && GetCanvasById(id)) {
         config_.active_canvas_id = id;
-        auto* canvas = GetActiveCanvas();
-        if (canvas && !canvas->sources.empty()) {
-            selected_source_id_ = canvas->sources[0].id;
-        } else {
-            selected_source_id_.clear();
-        }
+        selected_source_id_.clear();
+        selected_source_ids_.clear();
         emit ActiveCanvasChanged(id);
         emit SourceListChanged();
-        emit SelectedSourceChanged(selected_source_id_);
+        emit SelectedSourceChanged("");
     }
 }
 
@@ -172,7 +213,7 @@ std::string DisplayModel::AddCanvas(const std::string& name, uint32_t width, uin
     {
         std::lock_guard<std::mutex> lock(config_mutex_);
         vc.id = NextUniqueCanvasId(config_);
-        vc.name = name.empty() ? ("Canvas " + std::to_string(config_.canvases.size() + 1)) : name;
+        vc.name = name.empty() ? NextUniqueCanvasName(config_) : name;
         vc.width = width > 0 ? width : 1920;
         vc.height = height > 0 ? height : 1080;
         vc.projector_monitor = -1; // None
@@ -200,12 +241,8 @@ bool DisplayModel::RemoveCanvas(const std::string& id) {
             if (config_.active_canvas_id == id) {
                 config_.active_canvas_id = config_.canvases.empty() ? "" : config_.canvases[0].id;
             }
-            auto* activeCanvas = GetActiveCanvas();
-            if (activeCanvas && !activeCanvas->sources.empty()) {
-                selected_source_id_ = activeCanvas->sources[0].id;
-            } else {
-                selected_source_id_.clear();
-            }
+            selected_source_id_.clear();
+            selected_source_ids_.clear();
             removed = true;
         }
     }
@@ -380,10 +417,62 @@ CanvasSource* DisplayModel::GetSourceById(const std::string& canvasId, const std
 }
 
 void DisplayModel::SelectSource(const std::string& sourceId) {
-    if (selected_source_id_ != sourceId) {
-        selected_source_id_ = sourceId;
-        emit SelectedSourceChanged(sourceId);
+    if (sourceId.empty()) {
+        ClearSelection();
+        return;
     }
+    if (selected_source_id_ == sourceId &&
+        selected_source_ids_.size() == 1 &&
+        selected_source_ids_[0] == sourceId) {
+        return;
+    }
+    selected_source_id_ = sourceId;
+    selected_source_ids_ = {sourceId};
+    emit SelectedSourceChanged(selected_source_id_);
+}
+
+void DisplayModel::SetSelectedSources(const std::vector<std::string>& sourceIds, const std::string& primaryId) {
+    std::vector<std::string> cleanIds;
+    auto* canvas = GetActiveCanvas();
+    for (const auto& sid : sourceIds) {
+        if (sid.empty()) continue;
+        if (canvas && !GetSourceById(canvas->id, sid)) continue;
+        if (std::find(cleanIds.begin(), cleanIds.end(), sid) == cleanIds.end()) {
+            cleanIds.push_back(sid);
+        }
+    }
+
+    if (cleanIds.empty()) {
+        ClearSelection();
+        return;
+    }
+
+    std::string nextPrimary = cleanIds.back();
+    if (!primaryId.empty() && std::find(cleanIds.begin(), cleanIds.end(), primaryId) != cleanIds.end()) {
+        nextPrimary = primaryId;
+    }
+
+    if (selected_source_ids_ == cleanIds && selected_source_id_ == nextPrimary) {
+        return;
+    }
+
+    selected_source_ids_ = std::move(cleanIds);
+    selected_source_id_ = nextPrimary;
+    emit SelectedSourceChanged(selected_source_id_);
+}
+
+void DisplayModel::ClearSelection() {
+    if (selected_source_id_.empty() && selected_source_ids_.empty()) {
+        return;
+    }
+    selected_source_id_.clear();
+    selected_source_ids_.clear();
+    emit SelectedSourceChanged("");
+}
+
+bool DisplayModel::IsSourceSelected(const std::string& sourceId) const {
+    if (sourceId.empty()) return false;
+    return std::find(selected_source_ids_.begin(), selected_source_ids_.end(), sourceId) != selected_source_ids_.end();
 }
 
 std::string DisplayModel::AddSource(const std::string& canvasId, SourceType type, const std::string& name, const std::string& targetName) {
@@ -406,7 +495,7 @@ std::string DisplayModel::AddSource(const std::string& canvasId, SourceType type
         } else {
             switch (type) {
             case SourceType::Frame:
-                cs.name = "Frame " + std::to_string(canvas->GetFrames().size() + 1);
+                cs.name = NextUniqueFrameName(*canvas);
                 break;
             case SourceType::ProgramOut:
                 cs.name = "Program Out";
@@ -461,8 +550,13 @@ bool DisplayModel::RemoveSource(const std::string& canvasId, const std::string& 
                                [&sourceId](const CanvasSource& s) { return s.id == sourceId; });
         if (it != canvas->sources.end()) {
             canvas->sources.erase(it);
+            auto selIt = std::find(selected_source_ids_.begin(), selected_source_ids_.end(), sourceId);
+            if (selIt != selected_source_ids_.end()) {
+                selected_source_ids_.erase(selIt);
+                selectionChanged = true;
+            }
             if (selected_source_id_ == sourceId) {
-                selected_source_id_ = canvas->sources.empty() ? "" : canvas->sources[0].id;
+                selected_source_id_ = selected_source_ids_.empty() ? "" : selected_source_ids_.back();
                 selectionChanged = true;
             }
             removed = true;
@@ -476,6 +570,44 @@ bool DisplayModel::RemoveSource(const std::string& canvasId, const std::string& 
         return true;
     }
     return false;
+}
+
+bool DisplayModel::RemoveSelectedSources(const std::string& canvasId) {
+    if (!GetCanvasById(canvasId) || selected_source_ids_.empty()) return false;
+
+    PushUndoState("Remove Sources");
+    bool removedAny = false;
+    {
+        std::lock_guard<std::mutex> lock(config_mutex_);
+        auto* canvas = GetCanvasById(canvasId);
+        if (!canvas) return false;
+
+        for (auto it = canvas->sources.begin(); it != canvas->sources.end(); ) {
+            if (!it->locked && IsSourceSelected(it->id)) {
+                it = canvas->sources.erase(it);
+                removedAny = true;
+            } else {
+                ++it;
+            }
+        }
+        if (removedAny) {
+            std::vector<std::string> remaining;
+            for (const auto& sid : selected_source_ids_) {
+                if (GetSourceById(canvasId, sid)) {
+                    remaining.push_back(sid);
+                }
+            }
+            selected_source_ids_ = std::move(remaining);
+            if (!selected_source_id_.empty() && !GetSourceById(canvasId, selected_source_id_)) {
+                selected_source_id_ = selected_source_ids_.empty() ? "" : selected_source_ids_.back();
+            }
+        }
+    }
+    if (removedAny) {
+        emit SelectedSourceChanged(selected_source_id_);
+        emit SourceListChanged();
+    }
+    return removedAny;
 }
 
 bool DisplayModel::MoveSource(const std::string& canvasId, const std::string& sourceId, int delta) {
@@ -562,7 +694,11 @@ std::string DisplayModel::DuplicateSource(const std::string& canvasId, const std
 
         CanvasSource dup = *orig;
         dup.id = NextUniqueSourceId(*canvas);
-        dup.name = orig->name + " Copy";
+        if (IsFrameType(dup.type)) {
+            dup.name = NextDuplicateFrameName(*canvas, orig->name);
+        } else {
+            dup.name = orig->name + " Copy";
+        }
         newId = dup.id;
 
         if (IsFrameType(dup.type)) {
@@ -596,7 +732,11 @@ std::string DisplayModel::PasteSource(const std::string& canvasId) {
 
         CanvasSource pasted = *copied_source_;
         pasted.id = NextUniqueSourceId(*canvas);
-        pasted.name = copied_source_->name + " Copy";
+        if (IsFrameType(pasted.type)) {
+            pasted.name = NextDuplicateFrameName(*canvas, copied_source_->name);
+        } else {
+            pasted.name = copied_source_->name + " Copy";
+        }
         newId = pasted.id;
 
         if (IsFrameType(pasted.type)) {
@@ -740,6 +880,22 @@ void DisplayModel::CenterSourceInCanvas(const std::string& canvasId, const std::
     emit SourceTransformChanged(sourceId);
 }
 
+bool DisplayModel::MatchFrameOutputToInput(const std::string& canvasId, const std::string& sourceId) {
+    auto* src = GetSourceById(canvasId, sourceId);
+    auto* canvas = GetCanvasById(canvasId);
+    if (!src || !canvas || !IsFrameType(src->type) || src->locked) return false;
+
+    PushUndoState("Match Input");
+    {
+        std::lock_guard<std::mutex> lock(config_mutex_);
+        src = GetSourceById(canvasId, sourceId);
+        if (!src || !IsFrameType(src->type) || src->locked) return false;
+        src->output.ResetCorners(src->input.width, src->input.height, src->input.x, src->input.y);
+    }
+    emit SourceTransformChanged(sourceId);
+    return true;
+}
+
 void DisplayModel::UpdateSourceOutput(const std::string& canvasId, const std::string& sourceId, const OutputTransform& output) {
     bool updated = false;
     {
@@ -752,6 +908,44 @@ void DisplayModel::UpdateSourceOutput(const std::string& canvasId, const std::st
     }
     if (updated) {
         emit SourceTransformChanged(sourceId);
+    }
+}
+
+void DisplayModel::UpdateSourceInputsBatch(const std::string& canvasId,
+                                           const std::vector<std::pair<std::string, InputTransform>>& updates) {
+    if (updates.empty()) return;
+    bool updated = false;
+    {
+        std::lock_guard<std::mutex> lock(config_mutex_);
+        for (const auto& kv : updates) {
+            auto* src = GetSourceById(canvasId, kv.first);
+            if (src) {
+                src->input = kv.second;
+                updated = true;
+            }
+        }
+    }
+    if (updated) {
+        emit SourceTransformChanged("");
+    }
+}
+
+void DisplayModel::UpdateSourceOutputsBatch(const std::string& canvasId,
+                                            const std::vector<std::pair<std::string, OutputTransform>>& updates) {
+    if (updates.empty()) return;
+    bool updated = false;
+    {
+        std::lock_guard<std::mutex> lock(config_mutex_);
+        for (const auto& kv : updates) {
+            auto* src = GetSourceById(canvasId, kv.first);
+            if (src) {
+                src->output = kv.second;
+                updated = true;
+            }
+        }
+    }
+    if (updated) {
+        emit SourceTransformChanged("");
     }
 }
 
@@ -808,6 +1002,16 @@ void DisplayModel::Undo() {
         {
             std::lock_guard<std::mutex> lock(config_mutex_);
             config_ = prevConfig;
+            std::vector<std::string> validSel;
+            for (const auto& sid : selected_source_ids_) {
+                if (GetSourceById(config_.active_canvas_id, sid)) {
+                    validSel.push_back(sid);
+                }
+            }
+            selected_source_ids_ = std::move(validSel);
+            if (!selected_source_id_.empty() && !GetSourceById(config_.active_canvas_id, selected_source_id_)) {
+                selected_source_id_ = selected_source_ids_.empty() ? "" : selected_source_ids_.back();
+            }
         }
         emit ConfigChanged();
         emit CanvasListChanged();
@@ -832,6 +1036,16 @@ void DisplayModel::Redo() {
         {
             std::lock_guard<std::mutex> lock(config_mutex_);
             config_ = nextConfig;
+            std::vector<std::string> validSel;
+            for (const auto& sid : selected_source_ids_) {
+                if (GetSourceById(config_.active_canvas_id, sid)) {
+                    validSel.push_back(sid);
+                }
+            }
+            selected_source_ids_ = std::move(validSel);
+            if (!selected_source_id_.empty() && !GetSourceById(config_.active_canvas_id, selected_source_id_)) {
+                selected_source_id_ = selected_source_ids_.empty() ? "" : selected_source_ids_.back();
+            }
         }
         emit ConfigChanged();
         emit CanvasListChanged();

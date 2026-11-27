@@ -61,7 +61,7 @@ struct InputTransform {
 };
 
 struct OutputTransform {
-    OutputEditMode edit_mode = OutputEditMode::EditPoint;
+    OutputEditMode edit_mode = OutputEditMode::Transform;
     float pos_x = 0.0f;
     float pos_y = 0.0f;
     float width = 1920.0f;

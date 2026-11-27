@@ -282,22 +282,21 @@ void AdvancedDisplayWindow::SetupUI() {
 
     splitter->addWidget(centerCol);
 
-    // ─── 3. Right Column (Canvas Settings & Sources Settings - Resizable Vertical Splitter) ────
-    auto* rightSplitter = new QSplitter(Qt::Vertical, splitter);
-    rightSplitter->setHandleWidth(5);
-    rightSplitter->setChildrenCollapsible(false);
-    rightSplitter->setMinimumWidth(260);
+    // ─── 3. Right Column (Locked Canvas Settings + Scrollable Sources Settings) ───
+    auto* rightCol = new QWidget(splitter);
+    rightCol->setMinimumWidth(260);
+    auto* rightLayout = new QVBoxLayout(rightCol);
+    rightLayout->setContentsMargins(0, 0, 0, 0);
+    rightLayout->setSpacing(4);
 
-    canvasSettings_ = new CanvasSettingsPanel(rightSplitter);
-    sourcesSettings_ = new SourcesSettingsPanel(rightSplitter);
+    canvasSettings_ = new CanvasSettingsPanel(rightCol);
+    canvasSettings_->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+    sourcesSettings_ = new SourcesSettingsPanel(rightCol);
 
-    rightSplitter->addWidget(canvasSettings_);
-    rightSplitter->addWidget(sourcesSettings_);
-    rightSplitter->setStretchFactor(0, 0);
-    rightSplitter->setStretchFactor(1, 1);
-    rightSplitter->setSizes({268, 500});
+    rightLayout->addWidget(canvasSettings_, 0);
+    rightLayout->addWidget(sourcesSettings_, 1);
 
-    splitter->addWidget(rightSplitter);
+    splitter->addWidget(rightCol);
 
     // Initial Splitter Proportions
     splitter->setChildrenCollapsible(false);
