@@ -3,11 +3,13 @@
 #include "render/canvas-source-obs.hpp"
 #include "style-constants.hpp"
 #include <QContextMenuEvent>
+#include <QEvent>
 #include <QImage>
 #include <QKeyEvent>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPlatformSurfaceEvent>
 #include <QWheelEvent>
 #include <QWindow>
 #include <graphics/graphics.h>
@@ -390,7 +392,6 @@ namespace {
 
 InteractiveViewport::InteractiveViewport(QWidget* parent) : QWidget(parent) {
     setAttribute(Qt::WA_PaintOnScreen);
-    setAttribute(Qt::WA_StaticContents);
     setAttribute(Qt::WA_NoSystemBackground);
     setAttribute(Qt::WA_OpaquePaintEvent);
     setAttribute(Qt::WA_DontCreateNativeAncestors);
@@ -439,8 +440,7 @@ void InteractiveViewport::DestroyLabelTexturesLocked() {
     label_textures_.clear();
 }
 
-void InteractiveViewport::ShutdownDisplay() {
-    destroying_ = true;
+void InteractiveViewport::DestroyDisplay() {
     if (display_) {
         obs_display_remove_draw_callback(display_, DrawCallback, this);
         obs_display_destroy(display_);
@@ -454,10 +454,61 @@ void InteractiveViewport::ShutdownDisplay() {
     }
 }
 
+void InteractiveViewport::ShutdownDisplay() {
+    destroying_ = true;
+    if (watched_window_) {
+        watched_window_->removeEventFilter(this);
+        disconnect(watched_window_, nullptr, this, nullptr);
+        watched_window_.clear();
+    }
+    DestroyDisplay();
+}
+
 QSize InteractiveViewport::GetPixelSize() const {
     qreal dpr = devicePixelRatioF();
     return QSize(std::max(1, static_cast<int>(std::round(width() * dpr))),
                  std::max(1, static_cast<int>(std::round(height() * dpr))));
+}
+
+void InteractiveViewport::EnsureWindowFilter() {
+    if (destroying_) return;
+
+    QWindow* wh = windowHandle();
+    if (!wh) {
+        winId();
+        wh = windowHandle();
+    }
+    if (!wh || wh == watched_window_) return;
+
+    if (watched_window_) {
+        watched_window_->removeEventFilter(this);
+        disconnect(watched_window_, nullptr, this, nullptr);
+    }
+    watched_window_ = wh;
+    wh->installEventFilter(this);
+
+    connect(wh, &QWindow::visibleChanged, this, [this](bool visible) {
+        if (destroying_) return;
+        if (visible && !display_) {
+            CreateDisplay();
+        } else if (display_) {
+            obs_display_set_enabled(display_, visible);
+            if (visible && width() > 0 && height() > 0) {
+                QSize ps = GetPixelSize();
+                obs_display_resize(display_, static_cast<uint32_t>(ps.width()), static_cast<uint32_t>(ps.height()));
+                SyncRenderState();
+            }
+        }
+    });
+    connect(wh, &QWindow::screenChanged, this, [this](QScreen*) {
+        if (destroying_) return;
+        if (display_ && width() > 0 && height() > 0) {
+            QSize ps = GetPixelSize();
+            obs_display_resize(display_, static_cast<uint32_t>(ps.width()), static_cast<uint32_t>(ps.height()));
+            obs_display_update_color_space(display_);
+        }
+        SyncRenderState();
+    });
 }
 
 void InteractiveViewport::CreateDisplay() {
@@ -465,38 +516,16 @@ void InteractiveViewport::CreateDisplay() {
         return;
     }
 
+    EnsureWindowFilter();
     QWindow* wh = windowHandle();
-    if (!wh) {
-        winId();
-        wh = windowHandle();
-    }
-    if (!wh) return;
-
-    if (!window_signals_connected_) {
-        window_signals_connected_ = true;
-        connect(wh, &QWindow::visibleChanged, this, [this](bool visible) {
-            if (visible && !display_) {
-                CreateDisplay();
-            } else if (display_) {
-                obs_display_set_enabled(display_, visible);
-                if (visible) {
-                    QSize ps = GetPixelSize();
-                    obs_display_resize(display_, static_cast<uint32_t>(ps.width()), static_cast<uint32_t>(ps.height()));
-                    SyncRenderState();
-                }
-            }
-        });
-        connect(wh, &QWindow::screenChanged, this, [this](QScreen*) {
-            if (display_) {
-                QSize ps = GetPixelSize();
-                obs_display_resize(display_, static_cast<uint32_t>(ps.width()), static_cast<uint32_t>(ps.height()));
-                obs_display_update_color_space(display_);
-            }
-            SyncRenderState();
-        });
+    if (!wh || !wh->isExposed()) {
+        return;
     }
 
-    if (!wh->isExposed()) return;
+    WId wid = winId();
+    if (!wid) {
+        return;
+    }
 
     SyncRenderState();
     uint32_t bgCol = 0;
@@ -511,18 +540,19 @@ void InteractiveViewport::CreateDisplay() {
     info.cy = static_cast<uint32_t>(ps.height());
     info.format = GS_BGRA;
     info.zsformat = GS_ZS_NONE;
+    info.num_backbuffers = 2;
 #ifdef _WIN32
-    info.window.hwnd = reinterpret_cast<HWND>(wh->winId());
+    info.window.hwnd = reinterpret_cast<HWND>(wid);
 #elif __APPLE__
-    info.window.view = reinterpret_cast<id>(wh->winId());
+    info.window.view = reinterpret_cast<id>(wid);
 #else
-    info.window.id = wh->winId();
+    info.window.id = wid;
 #endif
 
     display_ = obs_display_create(&info, bgCol);
     if (display_) {
         obs_display_add_draw_callback(display_, DrawCallback, this);
-        obs_display_set_enabled(display_, isVisible());
+        obs_display_set_enabled(display_, isVisible() && wh->isExposed());
     }
 }
 
@@ -580,11 +610,14 @@ void InteractiveViewport::RefreshTheme() {
 
 void InteractiveViewport::showEvent(QShowEvent* event) {
     QWidget::showEvent(event);
+    EnsureWindowFilter();
     CreateDisplay();
     if (display_) {
         obs_display_set_enabled(display_, true);
-        QSize ps = GetPixelSize();
-        obs_display_resize(display_, static_cast<uint32_t>(ps.width()), static_cast<uint32_t>(ps.height()));
+        if (width() > 0 && height() > 0) {
+            QSize ps = GetPixelSize();
+            obs_display_resize(display_, static_cast<uint32_t>(ps.width()), static_cast<uint32_t>(ps.height()));
+        }
     }
     RefreshTheme();
 }
@@ -597,8 +630,9 @@ void InteractiveViewport::hideEvent(QHideEvent* event) {
 }
 
 void InteractiveViewport::paintEvent(QPaintEvent* event) {
+    Q_UNUSED(event);
+    EnsureWindowFilter();
     CreateDisplay();
-    QWidget::paintEvent(event);
 }
 
 void InteractiveViewport::moveEvent(QMoveEvent* event) {
@@ -610,10 +644,15 @@ void InteractiveViewport::moveEvent(QMoveEvent* event) {
 
 void InteractiveViewport::resizeEvent(QResizeEvent* event) {
     QWidget::resizeEvent(event);
-    CreateDisplay();
-    if (display_ && isVisible()) {
-        QSize ps = GetPixelSize();
-        obs_display_resize(display_, static_cast<uint32_t>(ps.width()), static_cast<uint32_t>(ps.height()));
+    EnsureWindowFilter();
+    if (!display_) {
+        CreateDisplay();
+    } else if (isVisible() && width() > 0 && height() > 0) {
+        QWindow* wh = windowHandle();
+        if (wh && wh->isExposed()) {
+            QSize ps = GetPixelSize();
+            obs_display_resize(display_, static_cast<uint32_t>(ps.width()), static_cast<uint32_t>(ps.height()));
+        }
     }
     if (zoom_ <= 1.0f && drag_mode_ == DragMode::None) {
         ZoomFit();
@@ -629,14 +668,61 @@ void InteractiveViewport::changeEvent(QEvent* event) {
     }
 }
 
-bool InteractiveViewport::nativeEvent(const QByteArray&, void* message, qintptr*) {
+bool InteractiveViewport::eventFilter(QObject* watched, QEvent* event) {
+    if (watched == watched_window_ && !destroying_) {
+        if (event->type() == QEvent::Expose) {
+            if (watched_window_ && watched_window_->isExposed()) {
+                if (!display_) {
+                    CreateDisplay();
+                } else {
+                    obs_display_set_enabled(display_, isVisible());
+                    if (isVisible() && width() > 0 && height() > 0) {
+                        QSize ps = GetPixelSize();
+                        obs_display_resize(display_, static_cast<uint32_t>(ps.width()), static_cast<uint32_t>(ps.height()));
+                    }
+                }
+            } else if (display_) {
+                obs_display_set_enabled(display_, false);
+            }
+        } else if (event->type() == QEvent::PlatformSurface) {
+            auto* surfEvent = static_cast<QPlatformSurfaceEvent*>(event);
+            if (surfEvent->surfaceEventType() == QPlatformSurfaceEvent::SurfaceAboutToBeDestroyed) {
+                DestroyDisplay();
+            }
+        }
+    }
+    return QWidget::eventFilter(watched, event);
+}
+
+bool InteractiveViewport::nativeEvent(const QByteArray&, void* message, qintptr* result) {
 #ifdef _WIN32
     const MSG* msg = static_cast<const MSG*>(message);
-    if (msg && msg->message == WM_DISPLAYCHANGE && display_) {
-        obs_display_update_color_space(display_);
+    if (msg) {
+        if (msg->message == WM_ERASEBKGND) {
+            if (!display_) {
+                RECT rc;
+                GetClientRect(msg->hwnd, &rc);
+                QColor bg;
+                {
+                    std::lock_guard<std::mutex> lock(render_state_mutex_);
+                    bg = render_state_.workspaceBg;
+                }
+                HBRUSH br = CreateSolidBrush(RGB(bg.red(), bg.green(), bg.blue()));
+                if (br) {
+                    FillRect(reinterpret_cast<HDC>(msg->wParam), &rc, br);
+                    DeleteObject(br);
+                }
+            }
+            if (result) *result = 1;
+            return true;
+        }
+        if (msg->message == WM_DISPLAYCHANGE && display_) {
+            obs_display_update_color_space(display_);
+        }
     }
 #else
     (void)message;
+    (void)result;
 #endif
     return false;
 }
@@ -1843,7 +1929,7 @@ void InteractiveViewport::contextMenuEvent(QContextMenuEvent* event) {
     }
 
     auto* selSrc = DisplayModel::Instance().GetSelectedSource();
-    QMenu menu(this);
+    QMenu menu(window() ? window() : this);
 
     if (selSrc) {
         std::string cid = canvas->id;

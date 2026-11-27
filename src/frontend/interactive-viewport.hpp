@@ -4,12 +4,15 @@
 #include <QPointF>
 #include <QColor>
 #include <QPixmap>
+#include <QPointer>
 #include <mutex>
 #include <string>
 #include <unordered_map>
 #include <vector>
 #include <obs.h>
 #include "core/display-types.hpp"
+
+class QWindow;
 
 namespace AeriaDisplay {
 
@@ -43,6 +46,7 @@ protected:
     void moveEvent(QMoveEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
     void changeEvent(QEvent* event) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
     bool nativeEvent(const QByteArray& eventType, void* message, qintptr* result) override;
 
     void mousePressEvent(QMouseEvent* event) override;
@@ -96,7 +100,9 @@ private:
     };
 
     QSize GetPixelSize() const;
+    void EnsureWindowFilter();
     void CreateDisplay();
+    void DestroyDisplay();
     void SyncRenderState();
     void DestroyLabelTexturesLocked();
 
@@ -123,7 +129,7 @@ private:
 
     obs_display_t* display_ = nullptr;
     bool destroying_ = false;
-    bool window_signals_connected_ = false;
+    QPointer<QWindow> watched_window_;
 
     float zoom_ = 1.0f;
     QPointF pan_offset_ = QPointF(0, 0);
