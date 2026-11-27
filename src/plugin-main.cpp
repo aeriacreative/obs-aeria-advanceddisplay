@@ -5,6 +5,7 @@
 #include "core/display-serializer.hpp"
 #include "render/canvas-source-obs.hpp"
 #include "render/projector-manager.hpp"
+#include "render/video-feed-capture.hpp"
 #include <obs-module.h>
 #include <obs-frontend-api.h>
 #include <QMainWindow>
@@ -48,6 +49,8 @@ namespace {
         if (event == OBS_FRONTEND_EVENT_EXIT) {
             SavePluginConfig();
             AeriaDisplay::ProjectorManager::Instance().StopAllProjectors();
+            AeriaDisplay::VideoFeedCapture::Instance().ReleaseResources();
+            AeriaDisplay::CanvasSourceObs::Shutdown();
         }
     }
 }
@@ -100,6 +103,9 @@ void obs_module_unload(void) {
     AeriaDisplay::ProjectorManager::Instance().StopAllProjectors();
     obs_frontend_remove_save_callback(OnSaveCallback, nullptr);
     obs_frontend_remove_event_callback(OnFrontendEvent, nullptr);
+
+    AeriaDisplay::VideoFeedCapture::Instance().ReleaseResources();
+    AeriaDisplay::CanvasSourceObs::Shutdown();
 
     if (s_editor_window) {
         delete s_editor_window;

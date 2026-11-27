@@ -14,11 +14,14 @@ DisplayModel::DisplayModel(QObject* parent) : QObject(parent) {
 }
 
 void DisplayModel::InitDefault(uint32_t width, uint32_t height) {
-    config_ = DisplaySerializer::CreateDefaultConfig(width, height);
-    if (!config_.canvases.empty()) {
-        config_.active_canvas_id = config_.canvases[0].id;
-        if (!config_.canvases[0].sources.empty()) {
-            selected_source_id_ = config_.canvases[0].sources[0].id;
+    {
+        std::lock_guard<std::mutex> lock(config_mutex_);
+        config_ = DisplaySerializer::CreateDefaultConfig(width, height);
+        if (!config_.canvases.empty()) {
+            config_.active_canvas_id = config_.canvases[0].id;
+            if (!config_.canvases[0].sources.empty()) {
+                selected_source_id_ = config_.canvases[0].sources[0].id;
+            }
         }
     }
     undo_stack_.clear();
@@ -27,14 +30,25 @@ void DisplayModel::InitDefault(uint32_t width, uint32_t height) {
 }
 
 bool DisplayModel::LoadFromConfig(const DisplayConfig& config) {
-    config_ = config;
-    if (config_.canvases.empty()) {
-        InitDefault();
-    } else {
-        if (config_.active_canvas_id.empty() || !GetCanvasById(config_.active_canvas_id)) {
-            config_.active_canvas_id = config_.canvases[0].id;
+    {
+        std::lock_guard<std::mutex> lock(config_mutex_);
+        config_ = config;
+        if (config_.canvases.empty()) {
+            config_ = DisplaySerializer::CreateDefaultConfig(1920, 1080);
         }
-        auto* activeCanvas = GetActiveCanvas();
+        if (config_.active_canvas_id.empty()) {
+            config_.active_canvas_id = config_.canvases[0].id;
+        } else {
+            bool found = false;
+            for (const auto& c : config_.canvases) {
+                if (c.id == config_.active_canvas_id) { found = true; break; }
+            }
+            if (!found) config_.active_canvas_id = config_.canvases[0].id;
+        }
+        VirtualCanvas* activeCanvas = nullptr;
+        for (auto& c : config_.canvases) {
+            if (c.id == config_.active_canvas_id) { activeCanvas = &c; break; }
+        }
         if (activeCanvas && !activeCanvas->sources.empty()) {
             selected_source_id_ = activeCanvas->sources[0].id;
         } else {
@@ -72,6 +86,17 @@ VirtualCanvas* DisplayModel::GetCanvasById(const std::string& id) {
     return nullptr;
 }
 
+bool DisplayModel::GetCanvasSnapshot(const std::string& id, VirtualCanvas& outCanvas) const {
+    std::lock_guard<std::mutex> lock(config_mutex_);
+    for (const auto& c : config_.canvases) {
+        if (c.id == id) {
+            outCanvas = c;
+            return true;
+        }
+    }
+    return false;
+}
+
 void DisplayModel::SetActiveCanvas(const std::string& id) {
     if (config_.active_canvas_id != id && GetCanvasById(id)) {
         config_.active_canvas_id = id;
@@ -91,15 +116,20 @@ std::string DisplayModel::AddCanvas(const std::string& name, uint32_t width, uin
     PushUndoState("Add Canvas");
     static int s_canvasCounter = 0;
     VirtualCanvas vc;
-    vc.id = "canvas_" + std::to_string(++s_canvasCounter);
-    vc.name = name.empty() ? ("Canvas " + std::to_string(s_canvasCounter)) : name;
-    vc.width = width > 0 ? width : 1920;
-    vc.height = height > 0 ? height : 1080;
-    vc.projector_monitor = -1; // None
-    vc.window_projector_open = false;
-    vc.sources.clear(); // Empty sources by default
+    {
+        std::lock_guard<std::mutex> lock(config_mutex_);
+        do {
+            vc.id = "canvas_" + std::to_string(++s_canvasCounter);
+        } while (GetCanvasById(vc.id) != nullptr);
+        vc.name = name.empty() ? ("Canvas " + std::to_string(s_canvasCounter)) : name;
+        vc.width = width > 0 ? width : 1920;
+        vc.height = height > 0 ? height : 1080;
+        vc.projector_monitor = -1; // None
+        vc.window_projector_open = false;
+        vc.sources.clear(); // Empty sources by default
 
-    config_.canvases.push_back(vc);
+        config_.canvases.push_back(vc);
+    }
     SetActiveCanvas(vc.id);
     emit CanvasListChanged();
     return vc.id;
@@ -109,19 +139,26 @@ bool DisplayModel::RemoveCanvas(const std::string& id) {
     if (config_.canvases.empty()) return false;
 
     PushUndoState("Remove Canvas");
-    auto it = std::find_if(config_.canvases.begin(), config_.canvases.end(),
-                           [&id](const VirtualCanvas& c) { return c.id == id; });
-    if (it != config_.canvases.end()) {
-        config_.canvases.erase(it);
-        if (config_.active_canvas_id == id) {
-            config_.active_canvas_id = config_.canvases.empty() ? "" : config_.canvases[0].id;
+    bool removed = false;
+    {
+        std::lock_guard<std::mutex> lock(config_mutex_);
+        auto it = std::find_if(config_.canvases.begin(), config_.canvases.end(),
+                               [&id](const VirtualCanvas& c) { return c.id == id; });
+        if (it != config_.canvases.end()) {
+            config_.canvases.erase(it);
+            if (config_.active_canvas_id == id) {
+                config_.active_canvas_id = config_.canvases.empty() ? "" : config_.canvases[0].id;
+            }
+            auto* activeCanvas = GetActiveCanvas();
+            if (activeCanvas && !activeCanvas->sources.empty()) {
+                selected_source_id_ = activeCanvas->sources[0].id;
+            } else {
+                selected_source_id_.clear();
+            }
+            removed = true;
         }
-        auto* activeCanvas = GetActiveCanvas();
-        if (activeCanvas && !activeCanvas->sources.empty()) {
-            selected_source_id_ = activeCanvas->sources[0].id;
-        } else {
-            selected_source_id_.clear();
-        }
+    }
+    if (removed) {
         emit CanvasListChanged();
         emit ActiveCanvasChanged(config_.active_canvas_id);
         emit SourceListChanged();
@@ -132,37 +169,62 @@ bool DisplayModel::RemoveCanvas(const std::string& id) {
 }
 
 bool DisplayModel::MoveCanvas(const std::string& id, int delta) {
+    bool moved = false;
     for (size_t i = 0; i < config_.canvases.size(); ++i) {
         if (config_.canvases[i].id == id) {
             int targetIdx = static_cast<int>(i) + delta;
             if (targetIdx >= 0 && targetIdx < static_cast<int>(config_.canvases.size())) {
                 PushUndoState("Move Canvas");
+                std::lock_guard<std::mutex> lock(config_mutex_);
                 std::swap(config_.canvases[i], config_.canvases[targetIdx]);
-                emit CanvasListChanged();
-                return true;
+                moved = true;
             }
             break;
         }
+    }
+    if (moved) {
+        emit CanvasListChanged();
+        return true;
     }
     return false;
 }
 
 void DisplayModel::SetCanvasSize(const std::string& id, uint32_t w, uint32_t h) {
-    auto* canvas = GetCanvasById(id);
-    if (canvas && (canvas->width != w || canvas->height != h)) {
-        PushUndoState("Resize Canvas");
-        canvas->width = w;
-        canvas->height = h;
+    bool changed = false;
+    {
+        auto* canvas = GetCanvasById(id);
+        if (canvas && (canvas->width != w || canvas->height != h)) {
+            PushUndoState("Resize Canvas");
+            std::lock_guard<std::mutex> lock(config_mutex_);
+            canvas = GetCanvasById(id);
+            if (canvas) {
+                canvas->width = w;
+                canvas->height = h;
+                changed = true;
+            }
+        }
+    }
+    if (changed) {
         emit ConfigChanged();
         emit SourceTransformChanged("");
     }
 }
 
 void DisplayModel::SetCanvasProjectorMonitor(const std::string& id, int monitorIndex) {
-    auto* canvas = GetCanvasById(id);
-    if (canvas && canvas->projector_monitor != monitorIndex) {
-        PushUndoState("Change Projector Monitor");
-        canvas->projector_monitor = monitorIndex;
+    bool changed = false;
+    {
+        auto* canvas = GetCanvasById(id);
+        if (canvas && canvas->projector_monitor != monitorIndex) {
+            PushUndoState("Change Projector Monitor");
+            std::lock_guard<std::mutex> lock(config_mutex_);
+            canvas = GetCanvasById(id);
+            if (canvas) {
+                canvas->projector_monitor = monitorIndex;
+                changed = true;
+            }
+        }
+    }
+    if (changed) {
         emit ProjectorMonitorChanged(id, monitorIndex);
         emit ConfigChanged();
     }
@@ -200,71 +262,92 @@ void DisplayModel::SelectSource(const std::string& sourceId) {
 }
 
 std::string DisplayModel::AddSource(const std::string& canvasId, SourceType type, const std::string& name, const std::string& targetName) {
-    auto* canvas = GetCanvasById(canvasId);
-    if (!canvas) return "";
+    if (!GetCanvasById(canvasId)) return "";
 
     PushUndoState("Add Source");
     static int s_sourceCounter = 1;
-    CanvasSource cs;
-    cs.id = "src_" + std::to_string(++s_sourceCounter);
-    cs.type = type;
-    cs.target_name = targetName;
+    std::string newId;
+    {
+        std::lock_guard<std::mutex> lock(config_mutex_);
+        auto* canvas = GetCanvasById(canvasId);
+        if (!canvas) return "";
 
-    if (!name.empty()) {
-        cs.name = name;
-    } else {
-        switch (type) {
-        case SourceType::Frame:
-            cs.name = "FRAME " + std::to_string(canvas->GetFrames().size() + 1);
-            break;
-        case SourceType::ProgramOut:
-            cs.name = "PROGRAM OUT";
-            break;
-        case SourceType::Scene:
-            cs.name = targetName.empty() ? "SCENE" : targetName;
-            break;
-        case SourceType::Canvas:
-            cs.name = targetName.empty() ? "CANVAS" : targetName;
-            break;
-        case SourceType::ObsSource:
-            cs.name = targetName.empty() ? "SOURCE" : targetName;
-            break;
+        CanvasSource cs;
+        do {
+            cs.id = "src_" + std::to_string(++s_sourceCounter);
+        } while (GetSourceById(canvasId, cs.id) != nullptr);
+        cs.type = type;
+        cs.target_name = targetName;
+
+        if (!name.empty()) {
+            cs.name = name;
+        } else {
+            switch (type) {
+            case SourceType::Frame:
+                cs.name = "FRAME " + std::to_string(canvas->GetFrames().size() + 1);
+                break;
+            case SourceType::ProgramOut:
+                cs.name = "PROGRAM OUT";
+                break;
+            case SourceType::Scene:
+                cs.name = targetName.empty() ? "SCENE" : targetName;
+                break;
+            case SourceType::Canvas:
+                cs.name = targetName.empty() ? "CANVAS" : targetName;
+                break;
+            case SourceType::ObsSource:
+                cs.name = targetName.empty() ? "SOURCE" : targetName;
+                break;
+            }
         }
+
+        cs.input.x = 0.0f;
+        cs.input.y = 0.0f;
+        cs.input.width = static_cast<float>(canvas->width);
+        cs.input.height = static_cast<float>(canvas->height);
+        cs.output.ResetCorners(static_cast<float>(canvas->width), static_cast<float>(canvas->height));
+
+        // Organization rule:
+        // Frames go to the upper zone (beginning of sources vector)
+        // Input sources go to the lower zone (end of sources vector)
+        if (IsFrameType(type)) {
+            size_t frameCount = canvas->GetFrames().size();
+            canvas->sources.insert(canvas->sources.begin() + frameCount, cs);
+        } else {
+            canvas->sources.push_back(cs);
+        }
+        newId = cs.id;
     }
 
-    cs.input.x = 0.0f;
-    cs.input.y = 0.0f;
-    cs.input.width = static_cast<float>(canvas->width);
-    cs.input.height = static_cast<float>(canvas->height);
-    cs.output.ResetCorners(static_cast<float>(canvas->width), static_cast<float>(canvas->height));
-
-    // Organization rule:
-    // Frames go to the upper zone (beginning of sources vector)
-    // Input sources go to the lower zone (end of sources vector)
-    if (IsFrameType(type)) {
-        // Insert right after the last Frame
-        size_t frameCount = canvas->GetFrames().size();
-        canvas->sources.insert(canvas->sources.begin() + frameCount, cs);
-    } else {
-        canvas->sources.push_back(cs);
-    }
-
-    SelectSource(cs.id);
+    SelectSource(newId);
     emit SourceListChanged();
-    return cs.id;
+    return newId;
 }
 
 bool DisplayModel::RemoveSource(const std::string& canvasId, const std::string& sourceId) {
-    auto* canvas = GetCanvasById(canvasId);
-    if (!canvas) return false;
+    if (!GetCanvasById(canvasId)) return false;
 
     PushUndoState("Remove Source");
-    auto it = std::find_if(canvas->sources.begin(), canvas->sources.end(),
-                           [&sourceId](const CanvasSource& s) { return s.id == sourceId; });
-    if (it != canvas->sources.end()) {
-        canvas->sources.erase(it);
-        if (selected_source_id_ == sourceId) {
-            selected_source_id_ = canvas->sources.empty() ? "" : canvas->sources[0].id;
+    bool removed = false;
+    bool selectionChanged = false;
+    {
+        std::lock_guard<std::mutex> lock(config_mutex_);
+        auto* canvas = GetCanvasById(canvasId);
+        if (!canvas) return false;
+
+        auto it = std::find_if(canvas->sources.begin(), canvas->sources.end(),
+                               [&sourceId](const CanvasSource& s) { return s.id == sourceId; });
+        if (it != canvas->sources.end()) {
+            canvas->sources.erase(it);
+            if (selected_source_id_ == sourceId) {
+                selected_source_id_ = canvas->sources.empty() ? "" : canvas->sources[0].id;
+                selectionChanged = true;
+            }
+            removed = true;
+        }
+    }
+    if (removed) {
+        if (selectionChanged) {
             emit SelectedSourceChanged(selected_source_id_);
         }
         emit SourceListChanged();
@@ -277,40 +360,62 @@ bool DisplayModel::MoveSource(const std::string& canvasId, const std::string& so
     auto* canvas = GetCanvasById(canvasId);
     if (!canvas) return false;
 
+    bool moved = false;
     for (size_t i = 0; i < canvas->sources.size(); ++i) {
         if (canvas->sources[i].id == sourceId) {
             int targetIdx = static_cast<int>(i) + delta;
             if (targetIdx >= 0 && targetIdx < static_cast<int>(canvas->sources.size())) {
-                // Ensure Frames remain in Upper Zone and Input Sources remain in Lower Zone
                 bool currIsFrame = IsFrameType(canvas->sources[i].type);
                 bool targetIsFrame = IsFrameType(canvas->sources[targetIdx].type);
                 if (currIsFrame != targetIsFrame) {
-                    return false; // Prevent crossing the thin divider boundary
+                    return false;
                 }
 
                 PushUndoState("Move Source");
-                std::swap(canvas->sources[i], canvas->sources[targetIdx]);
-                emit SourceListChanged();
-                return true;
+                std::lock_guard<std::mutex> lock(config_mutex_);
+                canvas = GetCanvasById(canvasId);
+                if (canvas && targetIdx < static_cast<int>(canvas->sources.size()) &&
+                    i < canvas->sources.size()) {
+                    std::swap(canvas->sources[i], canvas->sources[targetIdx]);
+                    moved = true;
+                }
             }
             break;
         }
+    }
+    if (moved) {
+        emit SourceListChanged();
+        return true;
     }
     return false;
 }
 
 void DisplayModel::UpdateSourceInput(const std::string& canvasId, const std::string& sourceId, const InputTransform& input) {
-    auto* src = GetSourceById(canvasId, sourceId);
-    if (src) {
-        src->input = input;
+    bool updated = false;
+    {
+        std::lock_guard<std::mutex> lock(config_mutex_);
+        auto* src = GetSourceById(canvasId, sourceId);
+        if (src) {
+            src->input = input;
+            updated = true;
+        }
+    }
+    if (updated) {
         emit SourceTransformChanged(sourceId);
     }
 }
 
 void DisplayModel::UpdateSourceOutput(const std::string& canvasId, const std::string& sourceId, const OutputTransform& output) {
-    auto* src = GetSourceById(canvasId, sourceId);
-    if (src) {
-        src->output = output;
+    bool updated = false;
+    {
+        std::lock_guard<std::mutex> lock(config_mutex_);
+        auto* src = GetSourceById(canvasId, sourceId);
+        if (src) {
+            src->output = output;
+            updated = true;
+        }
+    }
+    if (updated) {
         emit SourceTransformChanged(sourceId);
     }
 }
@@ -365,7 +470,10 @@ void DisplayModel::Undo() {
 
     DisplayConfig prevConfig;
     if (DisplaySerializer::LoadFromJsonString(prevConfig, undo_stack_.back())) {
-        config_ = prevConfig;
+        {
+            std::lock_guard<std::mutex> lock(config_mutex_);
+            config_ = prevConfig;
+        }
         emit ConfigChanged();
         emit CanvasListChanged();
         emit ActiveCanvasChanged(config_.active_canvas_id);
@@ -386,7 +494,10 @@ void DisplayModel::Redo() {
 
     DisplayConfig nextConfig;
     if (DisplaySerializer::LoadFromJsonString(nextConfig, nextState)) {
-        config_ = nextConfig;
+        {
+            std::lock_guard<std::mutex> lock(config_mutex_);
+            config_ = nextConfig;
+        }
         emit ConfigChanged();
         emit CanvasListChanged();
         emit ActiveCanvasChanged(config_.active_canvas_id);

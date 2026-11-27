@@ -28,8 +28,10 @@ VertDataOut VSDefault(VertDataIn v_in)
 
 float4 PSMesh(VertDataOut v_in) : TARGET
 {
+	if (v_in.uv.x < 0.0 || v_in.uv.x > 1.0 || v_in.uv.y < 0.0 || v_in.uv.y > 1.0) {
+		return float4(0.0, 0.0, 0.0, 0.0);
+	}
 	float4 color = image.Sample(textureSampler, v_in.uv);
-	color.rgb *= color.a;
 	color *= opacity;
 	return color;
 }

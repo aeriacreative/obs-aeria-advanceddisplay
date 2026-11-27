@@ -53,8 +53,11 @@ float4 PSWarp(VertDataOut v_in) : TARGET
 		uv_bounds.y + (uv_bounds.w - uv_bounds.y) * frame_v
 	);
 
+	if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+		return float4(0.0, 0.0, 0.0, 0.0);
+	}
+
 	float4 color = image.Sample(textureSampler, uv);
-	color.rgb *= color.a;
 	color *= opacity;
 	return color;
 }

@@ -34,13 +34,17 @@ private:
 
     QPixmap CaptureSourceInternal(obs_source_t* source, int targetW, int targetH);
 
+    struct CaptureTarget {
+        gs_texrender_t* texrender = nullptr;
+        gs_stagesurf_t* stagesurf = nullptr;
+        uint64_t last_used_frame = 0;
+    };
+
     std::unordered_map<std::string, obs_source_t*> active_sources_;
     std::mutex sources_mutex_;
 
-    gs_texrender_t* texrender_ = nullptr;
-    gs_stagesurf_t* stagesurf_ = nullptr;
-    int current_w_ = 0;
-    int current_h_ = 0;
+    std::unordered_map<uint64_t, CaptureTarget> targets_;
+    uint64_t frame_counter_ = 0;
 };
 
 } // namespace AeriaDisplay

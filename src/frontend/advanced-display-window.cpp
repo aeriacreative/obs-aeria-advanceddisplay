@@ -13,6 +13,7 @@
 #include <QCloseEvent>
 #include <QMenu>
 #include <obs-module.h>
+#include <unordered_set>
 
 namespace AeriaDisplay {
 
@@ -43,20 +44,41 @@ AdvancedDisplayWindow::AdvancedDisplayWindow(QWidget* parent)
         lblZoom_->setText(QString("%1%").arg(static_cast<int>(z * 100)));
     });
     connect(&DisplayModel::Instance(), &DisplayModel::ActiveCanvasChanged, this, [this](const std::string&) {
-        SyncActiveSources();
+        if (isVisible()) SyncActiveSources();
     });
     connect(&DisplayModel::Instance(), &DisplayModel::SourceListChanged, this, [this]() {
-        SyncActiveSources();
+        if (isVisible()) SyncActiveSources();
     });
 }
 
 void AdvancedDisplayWindow::ShowEditor() {
     backup_config_json_ = DisplaySerializer::SaveToJsonString(DisplayModel::Instance().GetConfig());
-    SyncActiveSources();
-    viewport_->ZoomFit();
     show();
     raise();
     activateWindow();
+    SyncActiveSources();
+    viewport_->ZoomFit();
+}
+
+namespace {
+    void CollectActiveNamesFromCanvas(const std::string& canvasId,
+                                      std::vector<std::string>& outNames,
+                                      std::unordered_set<std::string>& visited) {
+        if (visited.count(canvasId)) return;
+        visited.insert(canvasId);
+
+        VirtualCanvas canvasCopy;
+        if (!DisplayModel::Instance().GetCanvasSnapshot(canvasId, canvasCopy)) return;
+
+        for (const auto& s : canvasCopy.sources) {
+            if (IsFrameType(s.type) || s.target_name.empty()) continue;
+            if (s.type == SourceType::Scene || s.type == SourceType::ObsSource) {
+                outNames.push_back(s.target_name);
+            } else if (s.type == SourceType::Canvas) {
+                CollectActiveNamesFromCanvas(s.target_name, outNames, visited);
+            }
+        }
+    }
 }
 
 void AdvancedDisplayWindow::SyncActiveSources() {
@@ -66,11 +88,8 @@ void AdvancedDisplayWindow::SyncActiveSources() {
         return;
     }
     std::vector<std::string> names;
-    for (auto* s : canvas->GetInputSources()) {
-        if (!s->target_name.empty()) {
-            names.push_back(s->target_name);
-        }
-    }
+    std::unordered_set<std::string> visited;
+    CollectActiveNamesFromCanvas(canvas->id, names, visited);
     VideoFeedCapture::Instance().SyncActiveSources(names);
 }
 
@@ -400,10 +419,8 @@ void AdvancedDisplayWindow::OnSaveAndClose() {
         DisplaySerializer::ExportToFile(DisplayModel::Instance().GetConfig(), configFile);
     }
 
-    if (!ProjectorManager::Instance().HasAnyActiveProjector()) {
-        VideoFeedCapture::Instance().ReleaseAllActiveSources();
-    }
-
+    // Projectors manage their own active source refs in CanvasSourceObs
+    VideoFeedCapture::Instance().ReleaseAllActiveSources();
     accept();
 }
 
@@ -415,17 +432,12 @@ void AdvancedDisplayWindow::OnCancel() {
         }
     }
 
-    if (!ProjectorManager::Instance().HasAnyActiveProjector()) {
-        VideoFeedCapture::Instance().ReleaseAllActiveSources();
-    }
-
+    VideoFeedCapture::Instance().ReleaseAllActiveSources();
     reject();
 }
 
 void AdvancedDisplayWindow::closeEvent(QCloseEvent* event) {
-    if (!ProjectorManager::Instance().HasAnyActiveProjector()) {
-        VideoFeedCapture::Instance().ReleaseAllActiveSources();
-    }
+    VideoFeedCapture::Instance().ReleaseAllActiveSources();
     event->accept();
 }
 

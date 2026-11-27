@@ -11,6 +11,71 @@
 
 namespace AeriaDisplay {
 
+namespace {
+    QPixmap ComposeCanvasPreview(VirtualCanvas& canvas, int maxW, int maxH, int depth = 0);
+
+    QPixmap CaptureCanvasSourcePreview(const CanvasSource& src, const std::string& ownerCanvasId,
+                                       int targetW, int targetH, int depth = 0) {
+        if (src.type == SourceType::ProgramOut) {
+            return VideoFeedCapture::Instance().CaptureProgramOut(targetW, targetH);
+        }
+        if (src.type == SourceType::Scene || src.type == SourceType::ObsSource) {
+            return VideoFeedCapture::Instance().CaptureSourceByName(src.target_name, targetW, targetH);
+        }
+        if (src.type == SourceType::Canvas && depth < 3 &&
+            !src.target_name.empty() && src.target_name != ownerCanvasId) {
+            VirtualCanvas subCanvas;
+            if (DisplayModel::Instance().GetCanvasSnapshot(src.target_name, subCanvas)) {
+                return ComposeCanvasPreview(subCanvas, std::clamp(targetW, 64, 960),
+                                            std::clamp(targetH, 64, 540), depth + 1);
+            }
+        }
+        return QPixmap();
+    }
+
+    QPixmap ComposeCanvasPreview(VirtualCanvas& canvas, int maxW, int maxH, int depth) {
+        auto inputSources = canvas.GetInputSources();
+        if (inputSources.empty()) {
+            return QPixmap();
+        }
+
+        float cw = static_cast<float>(canvas.width > 0 ? canvas.width : 1920);
+        float ch = static_cast<float>(canvas.height > 0 ? canvas.height : 1080);
+        float fitScale = std::min(static_cast<float>(maxW) / cw, static_cast<float>(maxH) / ch);
+        int compW = std::clamp(static_cast<int>(std::round(cw * fitScale)), 64, maxW);
+        int compH = std::clamp(static_cast<int>(std::round(ch * fitScale)), 64, maxH);
+
+        QPixmap compPix(compW, compH);
+        compPix.fill(Qt::transparent);
+        QPainter cp(&compPix);
+        cp.setRenderHint(QPainter::SmoothPixmapTransform, true);
+        float sx = static_cast<float>(compW) / cw;
+        float sy = static_cast<float>(compH) / ch;
+
+        for (auto* src : inputSources) {
+            if (!src || !src->visible) continue;
+            QRectF r(src->input.x * sx, src->input.y * sy, src->input.width * sx, src->input.height * sy);
+            int sw = std::max(1, static_cast<int>(std::round(r.width())));
+            int sh = std::max(1, static_cast<int>(std::round(r.height())));
+            QPixmap sp = CaptureCanvasSourcePreview(*src, canvas.id, sw, sh, depth);
+            if (!sp.isNull()) {
+                cp.save();
+                cp.translate(r.center());
+                if (std::fabs(src->input.rotation) > 0.01f) cp.rotate(src->input.rotation);
+                if (src->input.flip_h || src->input.flip_v) {
+                    cp.scale(src->input.flip_h ? -1.0 : 1.0, src->input.flip_v ? -1.0 : 1.0);
+                }
+                cp.translate(-r.width() * 0.5, -r.height() * 0.5);
+                cp.setOpacity(src->input.opacity);
+                cp.drawPixmap(0, 0, sw, sh, sp);
+                cp.restore();
+            }
+        }
+        cp.end();
+        return compPix;
+    }
+}
+
 InteractiveViewport::InteractiveViewport(QWidget* parent) : QWidget(parent) {
     setMouseTracking(true);
     setFocusPolicy(Qt::StrongFocus);
@@ -176,17 +241,12 @@ void InteractiveViewport::DrawInputCanvas(QPainter& p, VirtualCanvas* canvas, co
         bool isSel = (src->id == selId);
 
         // Capture live video feed
-        QPixmap livePix;
         int targetW = static_cast<int>(srcRect.width());
         int targetH = static_cast<int>(srcRect.height());
         if (targetW <= 0) targetW = static_cast<int>(src->input.width);
         if (targetH <= 0) targetH = static_cast<int>(src->input.height);
 
-        if (src->type == SourceType::ProgramOut) {
-            livePix = VideoFeedCapture::Instance().CaptureProgramOut(targetW, targetH);
-        } else if (src->type == SourceType::Scene || src->type == SourceType::ObsSource) {
-            livePix = VideoFeedCapture::Instance().CaptureSourceByName(src->target_name, targetW, targetH);
-        }
+        QPixmap livePix = CaptureCanvasSourcePreview(*src, canvas->id, targetW, targetH);
 
         p.save();
         p.translate(srcRect.center());
@@ -268,49 +328,21 @@ void InteractiveViewport::DrawInputCanvas(QPainter& p, VirtualCanvas* canvas, co
     }
 }
 
-void InteractiveViewport::DrawOutputCanvas(QPainter& p, VirtualCanvas* canvas, const QRectF& /*canvasWidgetRect*/) {
+void InteractiveViewport::DrawOutputCanvas(QPainter& p, VirtualCanvas* canvas, const QRectF& canvasWidgetRect) {
     const std::string& selId = DisplayModel::Instance().GetSelectedSourceId();
     OutputEditMode editMode = DisplayModel::Instance().GetEditMode();
 
     // Capture Composite Input Video Feed to slice from
-    QPixmap inputPix;
-    auto inputSources = canvas->GetInputSources();
-    if (inputSources.size() == 1) {
-        auto* src = inputSources.front();
-        if (src->type == SourceType::Scene || src->type == SourceType::ObsSource) {
-            inputPix = VideoFeedCapture::Instance().CaptureSourceByName(src->target_name, 960, 540);
-        } else {
-            inputPix = VideoFeedCapture::Instance().CaptureProgramOut(960, 540);
-        }
-    } else if (inputSources.size() > 1) {
-        int compW = 960;
-        int compH = 540;
-        QPixmap compPix(compW, compH);
-        compPix.fill(Qt::black);
-        QPainter cp(&compPix);
-        float sx = static_cast<float>(compW) / static_cast<float>(canvas->width > 0 ? canvas->width : 1920);
-        float sy = static_cast<float>(compH) / static_cast<float>(canvas->height > 0 ? canvas->height : 1080);
-        for (auto* src : inputSources) {
-            if (!src || !src->visible) continue;
-            int sw = static_cast<int>(src->input.width * sx);
-            int sh = static_cast<int>(src->input.height * sy);
-            QPixmap sp;
-            if (src->type == SourceType::ProgramOut) {
-                sp = VideoFeedCapture::Instance().CaptureProgramOut(sw, sh);
-            } else if (src->type == SourceType::Scene || src->type == SourceType::ObsSource) {
-                sp = VideoFeedCapture::Instance().CaptureSourceByName(src->target_name, sw, sh);
-            }
-            if (!sp.isNull()) {
-                cp.drawPixmap(static_cast<int>(src->input.x * sx), static_cast<int>(src->input.y * sy), sw, sh, sp);
-            }
-        }
-        cp.end();
-        inputPix = compPix;
-    } else {
-        inputPix = VideoFeedCapture::Instance().CaptureProgramOut(960, 540);
-    }
+    QPixmap inputPix = ComposeCanvasPreview(*canvas, 960, 540);
 
     auto frames = canvas->GetFrames();
+    if (frames.empty()) {
+        if (!inputPix.isNull()) {
+            p.drawPixmap(canvasWidgetRect.toRect(), inputPix);
+        }
+        return;
+    }
+
     for (auto* frame : frames) {
         if (!frame || !frame->visible) continue;
 
@@ -326,20 +358,27 @@ void InteractiveViewport::DrawOutputCanvas(QPainter& p, VirtualCanvas* canvas, c
         QPolygonF poly;
         poly << cWidget[0] << cWidget[1] << cWidget[2] << cWidget[3];
 
-        // Crop the input slice
-        if (!inputPix.isNull() && canvas->width > 0 && canvas->height > 0) {
+        // Crop the input slice preserving exact UV alignment even if frame extends off-canvas
+        if (!inputPix.isNull() && canvas->width > 0 && canvas->height > 0 &&
+            frame->input.width > 0.0f && frame->input.height > 0.0f) {
             float scaleX = static_cast<float>(inputPix.width()) / static_cast<float>(canvas->width);
             float scaleY = static_cast<float>(inputPix.height()) / static_cast<float>(canvas->height);
-            QRect cropRect(
-                static_cast<int>(frame->input.x * scaleX),
-                static_cast<int>(frame->input.y * scaleY),
-                static_cast<int>(frame->input.width * scaleX),
-                static_cast<int>(frame->input.height * scaleY)
-            );
-            cropRect = cropRect.intersected(inputPix.rect());
+            int fX = static_cast<int>(std::round(frame->input.x * scaleX));
+            int fY = static_cast<int>(std::round(frame->input.y * scaleY));
+            int fW = std::max(1, static_cast<int>(std::round(frame->input.width * scaleX)));
+            int fH = std::max(1, static_cast<int>(std::round(frame->input.height * scaleY)));
 
-            if (cropRect.width() > 0 && cropRect.height() > 0) {
-                QPixmap slicePix = inputPix.copy(cropRect);
+            QRect frameBounds(fX, fY, fW, fH);
+            QRect validCrop = frameBounds.intersected(inputPix.rect());
+
+            if (validCrop.width() > 0 && validCrop.height() > 0) {
+                QPixmap slicePix(fW, fH);
+                slicePix.fill(Qt::transparent);
+                {
+                    QPainter sp(&slicePix);
+                    sp.drawPixmap(validCrop.x() - fX, validCrop.y() - fY, inputPix,
+                                  validCrop.x(), validCrop.y(), validCrop.width(), validCrop.height());
+                }
 
                 QPolygonF srcPoly;
                 srcPoly << QPointF(0, 0)

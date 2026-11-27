@@ -72,17 +72,18 @@ void VideoFeedCapture::ReleaseResources() {
     ReleaseAllActiveSources();
 
     obs_enter_graphics();
-    if (stagesurf_) {
-        gs_stagesurface_destroy(stagesurf_);
-        stagesurf_ = nullptr;
+    for (auto& kv : targets_) {
+        if (kv.second.stagesurf) {
+            gs_stagesurface_destroy(kv.second.stagesurf);
+            kv.second.stagesurf = nullptr;
+        }
+        if (kv.second.texrender) {
+            gs_texrender_destroy(kv.second.texrender);
+            kv.second.texrender = nullptr;
+        }
     }
-    if (texrender_) {
-        gs_texrender_destroy(texrender_);
-        texrender_ = nullptr;
-    }
+    targets_.clear();
     obs_leave_graphics();
-    current_w_ = 0;
-    current_h_ = 0;
 }
 
 QPixmap VideoFeedCapture::CaptureProgramOut(int targetW, int targetH) {
@@ -115,9 +116,11 @@ QPixmap VideoFeedCapture::CaptureSourceByName(const std::string& name, int targe
         source = obs_get_source_by_name(name.c_str());
         if (source) {
             std::lock_guard<std::mutex> lock(sources_mutex_);
-            obs_source_inc_showing(source);
-            obs_source_inc_active(source);
-            active_sources_[name] = obs_source_get_ref(source);
+            if (active_sources_.find(name) == active_sources_.end()) {
+                obs_source_inc_showing(source);
+                obs_source_inc_active(source);
+                active_sources_[name] = obs_source_get_ref(source);
+            }
         }
     }
 
@@ -144,29 +147,47 @@ QPixmap VideoFeedCapture::CaptureSourceInternal(obs_source_t* source, int target
 
     int capW = std::clamp(targetW, 64, 960);
     int capH = std::clamp(targetH, 64, 540);
+    uint64_t key = (static_cast<uint64_t>(capW) << 32) | static_cast<uint32_t>(capH);
 
     QPixmap result;
 
     obs_enter_graphics();
 
-    if (current_w_ != capW || current_h_ != capH || !texrender_ || !stagesurf_) {
-        if (stagesurf_) gs_stagesurface_destroy(stagesurf_);
-        if (texrender_) gs_texrender_destroy(texrender_);
-        texrender_ = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
-        stagesurf_ = gs_stagesurface_create(capW, capH, GS_RGBA);
-        current_w_ = capW;
-        current_h_ = capH;
+    if (targets_.find(key) == targets_.end() && targets_.size() >= 10) {
+        uint64_t oldestKey = 0;
+        uint64_t oldestFrame = UINT64_MAX;
+        for (const auto& kv : targets_) {
+            if (kv.second.last_used_frame < oldestFrame) {
+                oldestFrame = kv.second.last_used_frame;
+                oldestKey = kv.first;
+            }
+        }
+        auto oldIt = targets_.find(oldestKey);
+        if (oldIt != targets_.end()) {
+            if (oldIt->second.stagesurf) gs_stagesurface_destroy(oldIt->second.stagesurf);
+            if (oldIt->second.texrender) gs_texrender_destroy(oldIt->second.texrender);
+            targets_.erase(oldIt);
+        }
     }
 
-    if (texrender_ && stagesurf_) {
-        if (gs_texrender_begin(texrender_, capW, capH)) {
+    CaptureTarget& target = targets_[key];
+    if (!target.texrender) target.texrender = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
+    if (!target.stagesurf) target.stagesurf = gs_stagesurface_create(capW, capH, GS_RGBA);
+    target.last_used_frame = ++frame_counter_;
+
+    if (target.texrender && target.stagesurf) {
+        // Reset rendered flag every frame so gs_texrender_begin actually renders new video!
+        gs_texrender_reset(target.texrender);
+
+        bool staged = false;
+        if (gs_texrender_begin(target.texrender, capW, capH)) {
             vec4 clearColor;
             vec4_set(&clearColor, 0.0f, 0.0f, 0.0f, 0.0f);
             gs_clear(GS_CLEAR_COLOR, &clearColor, 0.0f, 0);
             gs_ortho(0.0f, static_cast<float>(capW), 0.0f, static_cast<float>(capH), -100.0f, 100.0f);
 
             gs_blend_state_push();
-            gs_blend_function(GS_BLEND_ONE, GS_BLEND_ZERO);
+            gs_reset_blend_state();
 
             float scaleX = static_cast<float>(capW) / static_cast<float>(srcW);
             float scaleY = static_cast<float>(capH) / static_cast<float>(srcH);
@@ -179,21 +200,24 @@ QPixmap VideoFeedCapture::CaptureSourceInternal(obs_source_t* source, int target
             gs_matrix_pop();
 
             gs_blend_state_pop();
-            gs_texrender_end(texrender_);
+            gs_texrender_end(target.texrender);
 
-            gs_stage_texture(stagesurf_, gs_texrender_get_texture(texrender_));
+            gs_stage_texture(target.stagesurf, gs_texrender_get_texture(target.texrender));
+            staged = true;
         }
 
-        uint8_t* videoData = nullptr;
-        uint32_t videoLinesize = 0;
-        if (gs_stagesurface_map(stagesurf_, &videoData, &videoLinesize)) {
-            QImage image(capW, capH, QImage::Format_RGBX8888);
-            int linesize = image.bytesPerLine();
-            for (int y = 0; y < capH; ++y) {
-                memcpy(image.scanLine(y), videoData + (y * videoLinesize), linesize);
+        if (staged) {
+            uint8_t* videoData = nullptr;
+            uint32_t videoLinesize = 0;
+            if (gs_stagesurface_map(target.stagesurf, &videoData, &videoLinesize)) {
+                QImage image(capW, capH, QImage::Format_RGBA8888_Premultiplied);
+                int linesize = image.bytesPerLine();
+                for (int y = 0; y < capH; ++y) {
+                    memcpy(image.scanLine(y), videoData + (y * videoLinesize), linesize);
+                }
+                gs_stagesurface_unmap(target.stagesurf);
+                result = QPixmap::fromImage(image);
             }
-            gs_stagesurface_unmap(stagesurf_);
-            result = QPixmap::fromImage(image);
         }
     }
 

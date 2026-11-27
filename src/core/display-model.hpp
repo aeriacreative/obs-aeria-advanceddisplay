@@ -3,6 +3,7 @@
 #include "display-types.hpp"
 #include <QObject>
 #include <memory>
+#include <mutex>
 #include <vector>
 #include <string>
 
@@ -23,6 +24,7 @@ public:
     VirtualCanvas* GetActiveCanvas();
     const VirtualCanvas* GetActiveCanvas() const;
     VirtualCanvas* GetCanvasById(const std::string& id);
+    bool GetCanvasSnapshot(const std::string& id, VirtualCanvas& outCanvas) const;
     void SetActiveCanvas(const std::string& id);
 
     std::string AddCanvas(const std::string& name = "New Canvas", uint32_t width = 1920, uint32_t height = 1080);
@@ -87,6 +89,7 @@ private:
     std::vector<std::string> undo_stack_;
     std::vector<std::string> redo_stack_;
     bool is_undoing_redoing_ = false;
+    mutable std::mutex config_mutex_;
 };
 
 } // namespace AeriaDisplay
