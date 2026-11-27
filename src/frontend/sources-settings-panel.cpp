@@ -21,23 +21,31 @@ SourcesSettingsPanel::SourcesSettingsPanel(QWidget* parent) : QWidget(parent) {
 
 void SourcesSettingsPanel::SetupUI() {
     auto* mainLayout = new QVBoxLayout(this);
-    mainLayout->setContentsMargins(6, 6, 6, 6);
+    mainLayout->setContentsMargins(6, 4, 6, 6);
     mainLayout->setSpacing(6);
 
     titleLabel_ = CreateSectionTitleLabel("Sources Settings", this);
     mainLayout->addWidget(titleLabel_);
 
-    subTitleLabel_ = new QLabel("Settings for FRAME 1", this);
+    subTitleLabel_ = new QLabel("Settings for Frame 1", this);
     subTitleLabel_->setEnabled(false);
     QFont subF = subTitleLabel_->font();
     subF.setPointSize(9);
     subTitleLabel_->setFont(subF);
     mainLayout->addWidget(subTitleLabel_);
 
-    stackWidget_ = new QStackedWidget(this);
+    scrollArea_ = new QScrollArea(this);
+    scrollArea_->setWidgetResizable(true);
+    scrollArea_->setFrameShape(QFrame::NoFrame);
+    scrollArea_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scrollArea_->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    scrollArea_->viewport()->setAutoFillBackground(false);
+
+    stackWidget_ = new QStackedWidget(scrollArea_);
     SetupInputPage();
     SetupOutputPage();
-    mainLayout->addWidget(stackWidget_, 1);
+    scrollArea_->setWidget(stackWidget_);
+    mainLayout->addWidget(scrollArea_, 1);
 }
 
 static QDoubleSpinBox* CreateCoordSpinBox(QWidget* parent, double minVal = -10000.0, double maxVal = 20000.0) {
@@ -45,17 +53,23 @@ static QDoubleSpinBox* CreateCoordSpinBox(QWidget* parent, double minVal = -1000
     sp->setRange(minVal, maxVal);
     sp->setDecimals(2);
     sp->setSingleStep(1.0);
+    sp->setFixedHeight(24);
+    sp->setMinimumWidth(72);
+    sp->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     return sp;
 }
 
 void SourcesSettingsPanel::SetupInputPage() {
-    inputPage_ = new QWidget(this);
+    inputPage_ = new QWidget(stackWidget_);
     auto* grid = new QGridLayout(inputPage_);
-    grid->setContentsMargins(0, 4, 0, 0);
-    grid->setSpacing(5);
+    grid->setContentsMargins(0, 4, 4, 4);
+    grid->setHorizontalSpacing(6);
+    grid->setVerticalSpacing(6);
+    grid->setColumnStretch(1, 1);
 
     auto addRow = [&](int row, const QString& label, QDoubleSpinBox*& sp, double minVal = -10000.0) {
         auto* lbl = new QLabel(label, inputPage_);
+        lbl->setMinimumWidth(82);
         grid->addWidget(lbl, row, 0);
         sp = CreateCoordSpinBox(inputPage_, minVal);
         connect(sp, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, &SourcesSettingsPanel::OnInputValuesChanged);
@@ -76,21 +90,24 @@ void SourcesSettingsPanel::SetupInputPage() {
 
     // Flip Buttons
     auto* lblFlip = new QLabel("Flip:", inputPage_);
+    lblFlip->setMinimumWidth(82);
     grid->addWidget(lblFlip, 9, 0);
 
     auto* flipBox = new QWidget(inputPage_);
     auto* flipLayout = new QHBoxLayout(flipBox);
     flipLayout->setContentsMargins(0, 0, 0, 0);
-    flipLayout->setSpacing(4);
+    flipLayout->setSpacing(6);
 
     btnFlipH_ = new QPushButton("⇋ H", flipBox);
     btnFlipH_->setCheckable(true);
+    btnFlipH_->setFixedHeight(24);
     btnFlipH_->setCursor(Qt::PointingHandCursor);
     connect(btnFlipH_, &QPushButton::toggled, this, &SourcesSettingsPanel::OnInputValuesChanged);
     flipLayout->addWidget(btnFlipH_);
 
     btnFlipV_ = new QPushButton("⇅ V", flipBox);
     btnFlipV_->setCheckable(true);
+    btnFlipV_->setFixedHeight(24);
     btnFlipV_->setCursor(Qt::PointingHandCursor);
     connect(btnFlipV_, &QPushButton::toggled, this, &SourcesSettingsPanel::OnInputValuesChanged);
     flipLayout->addWidget(btnFlipV_);
@@ -102,19 +119,20 @@ void SourcesSettingsPanel::SetupInputPage() {
 }
 
 void SourcesSettingsPanel::SetupOutputPage() {
-    outputPage_ = new QWidget(this);
+    outputPage_ = new QWidget(stackWidget_);
     auto* layout = new QVBoxLayout(outputPage_);
-    layout->setContentsMargins(0, 4, 0, 0);
+    layout->setContentsMargins(0, 4, 4, 4);
     layout->setSpacing(6);
 
     // Mode Toggle Buttons
     auto* modeBox = new QWidget(outputPage_);
     auto* modeLayout = new QHBoxLayout(modeBox);
     modeLayout->setContentsMargins(0, 0, 0, 0);
-    modeLayout->setSpacing(4);
+    modeLayout->setSpacing(6);
 
-    btnModeEditPoint_ = new QPushButton("Edit point", modeBox);
+    btnModeEditPoint_ = new QPushButton("Edit Point", modeBox);
     btnModeEditPoint_->setCheckable(true);
+    btnModeEditPoint_->setFixedHeight(24);
     btnModeEditPoint_->setCursor(Qt::PointingHandCursor);
     connect(btnModeEditPoint_, &QPushButton::clicked, this, [this]() {
         DisplayModel::Instance().SetEditMode(OutputEditMode::EditPoint);
@@ -123,6 +141,7 @@ void SourcesSettingsPanel::SetupOutputPage() {
 
     btnModeTransform_ = new QPushButton("Transform", modeBox);
     btnModeTransform_->setCheckable(true);
+    btnModeTransform_->setFixedHeight(24);
     btnModeTransform_->setCursor(Qt::PointingHandCursor);
     connect(btnModeTransform_, &QPushButton::clicked, this, [this]() {
         DisplayModel::Instance().SetEditMode(OutputEditMode::Transform);
@@ -134,10 +153,12 @@ void SourcesSettingsPanel::SetupOutputPage() {
     auto* subGridBox = new QWidget(outputPage_);
     auto* subGridLayout = new QHBoxLayout(subGridBox);
     subGridLayout->setContentsMargins(0, 0, 0, 0);
+    subGridLayout->setSpacing(6);
     auto* lblSub = new QLabel("Subdivision:", subGridBox);
     subGridLayout->addWidget(lblSub);
 
     comboSubdivision_ = new QComboBox(subGridBox);
+    comboSubdivision_->setFixedHeight(24);
     comboSubdivision_->addItem("1x1 (4 corners)", 1);
     comboSubdivision_->addItem("2x2 (9 points)", 2);
     comboSubdivision_->addItem("3x3 (16 points)", 3);
@@ -150,10 +171,14 @@ void SourcesSettingsPanel::SetupOutputPage() {
     auto* cornersBox = new QWidget(outputPage_);
     auto* cornersGrid = new QGridLayout(cornersBox);
     cornersGrid->setContentsMargins(0, 0, 0, 0);
-    cornersGrid->setSpacing(4);
+    cornersGrid->setHorizontalSpacing(5);
+    cornersGrid->setVerticalSpacing(5);
+    cornersGrid->setColumnStretch(1, 1);
+    cornersGrid->setColumnStretch(2, 1);
 
     auto addCornerRow = [&](int row, const QString& label, QDoubleSpinBox*& spX, QDoubleSpinBox*& spY) {
         auto* lbl = new QLabel(label, cornersBox);
+        lbl->setFixedWidth(26);
         QFont cf = lbl->font();
         cf.setBold(true);
         lbl->setFont(cf);
@@ -174,6 +199,7 @@ void SourcesSettingsPanel::SetupOutputPage() {
 
     // Reset Perspective Button
     btnResetWarp_ = new QPushButton("Reset Perspective", outputPage_);
+    btnResetWarp_->setFixedHeight(26);
     btnResetWarp_->setCursor(Qt::PointingHandCursor);
     connect(btnResetWarp_, &QPushButton::clicked, this, &SourcesSettingsPanel::OnResetPerspective);
     layout->addWidget(btnResetWarp_);
@@ -181,10 +207,13 @@ void SourcesSettingsPanel::SetupOutputPage() {
     // Output Transform Grid (Pos X, Pos Y, Scale, Rotation)
     auto* trGrid = new QGridLayout();
     trGrid->setContentsMargins(0, 0, 0, 0);
-    trGrid->setSpacing(4);
+    trGrid->setHorizontalSpacing(6);
+    trGrid->setVerticalSpacing(5);
+    trGrid->setColumnStretch(1, 1);
 
     auto addTrRow = [&](int row, const QString& label, QDoubleSpinBox*& sp) {
         auto* lbl = new QLabel(label, outputPage_);
+        lbl->setMinimumWidth(68);
         trGrid->addWidget(lbl, row, 0);
         sp = CreateCoordSpinBox(outputPage_);
         connect(sp, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, &SourcesSettingsPanel::OnOutputTransformChanged);
@@ -229,7 +258,12 @@ void SourcesSettingsPanel::RefreshPanel() {
 
     // Sync Page with Tab
     CanvasViewTab activeTab = DisplayModel::Instance().GetActiveTab();
-    stackWidget_->setCurrentIndex(activeTab == CanvasViewTab::Input ? 0 : 1);
+    bool isInput = (activeTab == CanvasViewTab::Input);
+    inputPage_->setSizePolicy(QSizePolicy::Preferred, isInput ? QSizePolicy::Preferred : QSizePolicy::Ignored);
+    outputPage_->setSizePolicy(QSizePolicy::Preferred, isInput ? QSizePolicy::Ignored : QSizePolicy::Preferred);
+    stackWidget_->setCurrentIndex(isInput ? 0 : 1);
+    stackWidget_->updateGeometry();
+    scrollArea_->updateGeometry();
 
     // Populate Input Values
     spinInX_->setValue(src->input.x);

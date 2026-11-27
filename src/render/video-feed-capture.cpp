@@ -18,47 +18,84 @@ VideoFeedCapture::~VideoFeedCapture() {
 }
 
 void VideoFeedCapture::SyncActiveSources(const std::vector<std::string>& sourceNames) {
-    std::lock_guard<std::mutex> lock(sources_mutex_);
+    std::vector<obs_source_t*> toRelease;
+    std::vector<std::pair<std::string, obs_source_t*>> toAcquire;
 
-    // 1. Untrack sources that are no longer needed
-    for (auto it = active_sources_.begin(); it != active_sources_.end(); ) {
-        bool stillNeeded = std::find(sourceNames.begin(), sourceNames.end(), it->first) != sourceNames.end();
-        if (!stillNeeded) {
-            if (it->second) {
-                obs_source_dec_showing(it->second);
-                obs_source_dec_active(it->second);
-                obs_source_release(it->second);
+    {
+        std::lock_guard<std::mutex> lock(sources_mutex_);
+
+        // 1. Collect sources no longer needed (release outside mutex)
+        for (auto it = active_sources_.begin(); it != active_sources_.end(); ) {
+            bool stillNeeded = std::find(sourceNames.begin(), sourceNames.end(), it->first) != sourceNames.end();
+            if (!stillNeeded) {
+                if (it->second) {
+                    toRelease.push_back(it->second);
+                }
+                it = active_sources_.erase(it);
+            } else {
+                ++it;
             }
-            it = active_sources_.erase(it);
-        } else {
-            ++it;
+        }
+
+        // 2. Determine missing source names
+        for (const auto& name : sourceNames) {
+            if (name.empty()) continue;
+            if (active_sources_.find(name) == active_sources_.end()) {
+                toAcquire.emplace_back(name, nullptr);
+            }
         }
     }
 
-    // 2. Track new sources so their internal frames/playback stay active
-    for (const auto& name : sourceNames) {
-        if (name.empty()) continue;
-        if (active_sources_.find(name) == active_sources_.end()) {
-            obs_source_t* source = obs_get_source_by_name(name.c_str());
-            if (source) {
-                obs_source_inc_showing(source);
-                obs_source_inc_active(source);
-                active_sources_[name] = source;
+    for (obs_source_t* src : toRelease) {
+        obs_source_dec_showing(src);
+        obs_source_dec_active(src);
+        obs_source_release(src);
+    }
+
+    // 3. Acquire and activate outside mutex
+    std::vector<std::pair<std::string, obs_source_t*>> acquired;
+    for (auto& entry : toAcquire) {
+        obs_source_t* source = obs_get_source_by_name(entry.first.c_str());
+        if (source) {
+            obs_source_inc_showing(source);
+            obs_source_inc_active(source);
+            acquired.emplace_back(entry.first, source);
+        }
+    }
+
+    if (!acquired.empty()) {
+        std::vector<obs_source_t*> extraRelease;
+        {
+            std::lock_guard<std::mutex> lock(sources_mutex_);
+            for (auto& item : acquired) {
+                if (active_sources_.find(item.first) == active_sources_.end()) {
+                    active_sources_[item.first] = item.second;
+                } else {
+                    extraRelease.push_back(item.second);
+                }
             }
+        }
+        for (obs_source_t* src : extraRelease) {
+            obs_source_dec_showing(src);
+            obs_source_dec_active(src);
+            obs_source_release(src);
         }
     }
 }
 
 void VideoFeedCapture::ReleaseAllActiveSources() {
-    std::lock_guard<std::mutex> lock(sources_mutex_);
-    for (auto& pair : active_sources_) {
+    std::unordered_map<std::string, obs_source_t*> localCopy;
+    {
+        std::lock_guard<std::mutex> lock(sources_mutex_);
+        localCopy.swap(active_sources_);
+    }
+    for (auto& pair : localCopy) {
         if (pair.second) {
             obs_source_dec_showing(pair.second);
             obs_source_dec_active(pair.second);
             obs_source_release(pair.second);
         }
     }
-    active_sources_.clear();
 }
 
 void VideoFeedCapture::ReleaseResources() {

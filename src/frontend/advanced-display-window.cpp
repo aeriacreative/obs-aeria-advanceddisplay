@@ -25,7 +25,7 @@ AdvancedDisplayWindow::AdvancedDisplayWindow(QWidget* parent)
     setWindowTitle(QString("Advanced Display v%1").arg(PLUGIN_VERSION));
     setWindowFlags(Qt::Window | Qt::WindowMinMaxButtonsHint | Qt::WindowCloseButtonHint);
     setSizeGripEnabled(true);
-    setMinimumSize(850, 520);
+    setMinimumSize(920, 560);
     resize(1240, 780);
 
     SetupUI();
@@ -116,7 +116,8 @@ void AdvancedDisplayWindow::SetupUI() {
     // ─── 1. Left Column (Virtual Canvas & Canvas Sources - Resizable Vertical Splitter) ────
     auto* leftSplitter = new QSplitter(Qt::Vertical, splitter);
     leftSplitter->setHandleWidth(5);
-    leftSplitter->setMinimumWidth(180);
+    leftSplitter->setChildrenCollapsible(false);
+    leftSplitter->setMinimumWidth(210);
 
     canvasList_ = new CanvasListWidget(leftSplitter);
     sourcesList_ = new SourcesListWidget(leftSplitter);
@@ -136,10 +137,10 @@ void AdvancedDisplayWindow::SetupUI() {
 
     // Top Center Bar: [ Canvas Input ] | [ Canvas Output ] and Mode Buttons
     auto* topCenterBar = new QWidget(centerCol);
-    topCenterBar->setFixedHeight(32);
+    topCenterBar->setFixedHeight(30);
     auto* topCenterLayout = new QHBoxLayout(topCenterBar);
-    topCenterLayout->setContentsMargins(0, 0, 0, 0);
-    topCenterLayout->setSpacing(4);
+    topCenterLayout->setContentsMargins(0, 1, 0, 1);
+    topCenterLayout->setSpacing(6);
 
     btnTabInput_ = new QPushButton("Canvas Input", topCenterBar);
     btnTabInput_->setCheckable(true);
@@ -160,17 +161,17 @@ void AdvancedDisplayWindow::SetupUI() {
     topCenterLayout->addStretch(1);
 
     // Right-aligned mode buttons in Canvas Output mode
-    btnModeEditPoint_ = new QPushButton("Edit point", topCenterBar);
+    btnModeEditPoint_ = new QPushButton("Edit Point", topCenterBar);
     btnModeEditPoint_->setCheckable(true);
     btnModeEditPoint_->setCursor(Qt::PointingHandCursor);
-    btnModeEditPoint_->setFixedHeight(24);
+    btnModeEditPoint_->setFixedHeight(26);
     connect(btnModeEditPoint_, &QPushButton::clicked, this, &AdvancedDisplayWindow::OnEditPointClicked);
     topCenterLayout->addWidget(btnModeEditPoint_);
 
     btnModeTransform_ = new QPushButton("Transform", topCenterBar);
     btnModeTransform_->setCheckable(true);
     btnModeTransform_->setCursor(Qt::PointingHandCursor);
-    btnModeTransform_->setFixedHeight(24);
+    btnModeTransform_->setFixedHeight(26);
     connect(btnModeTransform_, &QPushButton::clicked, this, &AdvancedDisplayWindow::OnTransformClicked);
     topCenterLayout->addWidget(btnModeTransform_);
 
@@ -183,21 +184,19 @@ void AdvancedDisplayWindow::SetupUI() {
 
     // Bottom Action Bar
     auto* bottomToolBar = new QWidget(centerCol);
-    bottomToolBar->setFixedHeight(32);
+    bottomToolBar->setFixedHeight(30);
     auto* bottomToolLayout = new QHBoxLayout(bottomToolBar);
-    bottomToolLayout->setContentsMargins(0, 0, 0, 0);
+    bottomToolLayout->setContentsMargins(0, 1, 0, 1);
     bottomToolLayout->setSpacing(6);
 
     // Zoom controls: [-] [ 33% ] [+]
-    btnZoomOut_ = new QPushButton("−", bottomToolBar);
-    btnZoomOut_->setFixedSize(24, 24);
-    btnZoomOut_->setCursor(Qt::PointingHandCursor);
-    connect(btnZoomOut_, &QPushButton::clicked, this, &AdvancedDisplayWindow::OnZoomOut);
+    btnZoomOut_ = new MiniIconButton(MiniIconButton::IconType::ZoomOut, bottomToolBar);
+    btnZoomOut_->setToolTip("Zoom Out");
+    connect(btnZoomOut_, &QAbstractButton::clicked, this, &AdvancedDisplayWindow::OnZoomOut);
     bottomToolLayout->addWidget(btnZoomOut_);
 
     lblZoom_ = new QLabel("100%", bottomToolBar);
-    lblZoom_->setFixedWidth(46);
-    lblZoom_->setFixedHeight(24);
+    lblZoom_->setFixedSize(48, 26);
     lblZoom_->setAlignment(Qt::AlignCenter);
     lblZoom_->setFrameShape(QFrame::StyledPanel);
     QFont zf = lblZoom_->font();
@@ -205,14 +204,13 @@ void AdvancedDisplayWindow::SetupUI() {
     lblZoom_->setFont(zf);
     bottomToolLayout->addWidget(lblZoom_);
 
-    btnZoomIn_ = new QPushButton("+", bottomToolBar);
-    btnZoomIn_->setFixedSize(24, 24);
-    btnZoomIn_->setCursor(Qt::PointingHandCursor);
-    connect(btnZoomIn_, &QPushButton::clicked, this, &AdvancedDisplayWindow::OnZoomIn);
+    btnZoomIn_ = new MiniIconButton(MiniIconButton::IconType::ZoomIn, bottomToolBar);
+    btnZoomIn_->setToolTip("Zoom In");
+    connect(btnZoomIn_, &QAbstractButton::clicked, this, &AdvancedDisplayWindow::OnZoomIn);
     bottomToolLayout->addWidget(btnZoomIn_);
 
     comboScalePreset_ = new QComboBox(bottomToolBar);
-    comboScalePreset_->setFixedHeight(24);
+    comboScalePreset_->setFixedHeight(26);
     comboScalePreset_->addItem("Scale to Window", "fit");
     comboScalePreset_->addItem("50%", "50%");
     comboScalePreset_->addItem("100%", "100%");
@@ -224,27 +222,27 @@ void AdvancedDisplayWindow::SetupUI() {
     btnSnap_ = new MiniIconButton(MiniIconButton::IconType::Snap, bottomToolBar);
     btnSnap_->setToolTip("Toggle Snapping (Hold Ctrl while dragging to disable temporarily)");
     btnSnap_->SetActive(DisplayModel::Instance().IsSnappingEnabled());
-    connect(btnSnap_, &QPushButton::clicked, this, &AdvancedDisplayWindow::OnToggleSnap);
+    connect(btnSnap_, &QAbstractButton::clicked, this, &AdvancedDisplayWindow::OnToggleSnap);
     bottomToolLayout->addWidget(btnSnap_);
 
     btnHand_ = new MiniIconButton(MiniIconButton::IconType::Hand, bottomToolBar);
     btnHand_->setToolTip("Hand Tool — Pan Canvas (Shortcut: Hold Space + Drag)");
-    connect(btnHand_, &QPushButton::clicked, this, &AdvancedDisplayWindow::OnToggleHandTool);
+    connect(btnHand_, &QAbstractButton::clicked, this, &AdvancedDisplayWindow::OnToggleHandTool);
     bottomToolLayout->addWidget(btnHand_);
 
     btnUndo_ = new MiniIconButton(MiniIconButton::IconType::Undo, bottomToolBar);
     btnUndo_->setToolTip("Undo");
-    connect(btnUndo_, &QPushButton::clicked, this, &AdvancedDisplayWindow::OnUndo);
+    connect(btnUndo_, &QAbstractButton::clicked, this, &AdvancedDisplayWindow::OnUndo);
     bottomToolLayout->addWidget(btnUndo_);
 
     btnRedo_ = new MiniIconButton(MiniIconButton::IconType::Redo, bottomToolBar);
     btnRedo_->setToolTip("Redo");
-    connect(btnRedo_, &QPushButton::clicked, this, &AdvancedDisplayWindow::OnRedo);
+    connect(btnRedo_, &QAbstractButton::clicked, this, &AdvancedDisplayWindow::OnRedo);
     bottomToolLayout->addWidget(btnRedo_);
 
     btnConfig_ = new MiniIconButton(MiniIconButton::IconType::Menu, bottomToolBar);
     btnConfig_->setToolTip("Export / Import Config");
-    connect(btnConfig_, &QPushButton::clicked, this, &AdvancedDisplayWindow::OnConfigMenu);
+    connect(btnConfig_, &QAbstractButton::clicked, this, &AdvancedDisplayWindow::OnConfigMenu);
     bottomToolLayout->addWidget(btnConfig_);
 
     bottomToolLayout->addStretch(1);
@@ -252,13 +250,13 @@ void AdvancedDisplayWindow::SetupUI() {
     // Cancel & Save & Close
     btnCancel_ = new QPushButton("Cancel", bottomToolBar);
     btnCancel_->setCursor(Qt::PointingHandCursor);
-    btnCancel_->setFixedHeight(24);
+    btnCancel_->setFixedHeight(26);
     connect(btnCancel_, &QPushButton::clicked, this, &AdvancedDisplayWindow::OnCancel);
     bottomToolLayout->addWidget(btnCancel_);
 
-    btnSaveClose_ = new QPushButton("Save & Close", bottomToolBar);
+    btnSaveClose_ = new QPushButton("Save && Close", bottomToolBar);
     btnSaveClose_->setCursor(Qt::PointingHandCursor);
-    btnSaveClose_->setFixedHeight(24);
+    btnSaveClose_->setFixedHeight(26);
     btnSaveClose_->setProperty("class", "button-primary");
     RepolishWidget(btnSaveClose_);
     connect(btnSaveClose_, &QPushButton::clicked, this, &AdvancedDisplayWindow::OnSaveAndClose);
@@ -287,22 +285,26 @@ void AdvancedDisplayWindow::SetupUI() {
     // ─── 3. Right Column (Canvas Settings & Sources Settings - Resizable Vertical Splitter) ────
     auto* rightSplitter = new QSplitter(Qt::Vertical, splitter);
     rightSplitter->setHandleWidth(5);
-    rightSplitter->setMinimumWidth(200);
+    rightSplitter->setChildrenCollapsible(false);
+    rightSplitter->setMinimumWidth(260);
 
     canvasSettings_ = new CanvasSettingsPanel(rightSplitter);
     sourcesSettings_ = new SourcesSettingsPanel(rightSplitter);
 
     rightSplitter->addWidget(canvasSettings_);
     rightSplitter->addWidget(sourcesSettings_);
-    rightSplitter->setStretchFactor(0, 4);
-    rightSplitter->setStretchFactor(1, 6);
+    rightSplitter->setStretchFactor(0, 0);
+    rightSplitter->setStretchFactor(1, 1);
+    rightSplitter->setSizes({268, 500});
 
     splitter->addWidget(rightSplitter);
 
     // Initial Splitter Proportions
+    splitter->setChildrenCollapsible(false);
     splitter->setStretchFactor(0, 2);
     splitter->setStretchFactor(1, 6);
     splitter->setStretchFactor(2, 2);
+    splitter->setSizes({230, 740, 270});
 
     rootLayout->addWidget(splitter);
 }

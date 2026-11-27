@@ -19,15 +19,15 @@ CanvasSettingsPanel::CanvasSettingsPanel(QWidget* parent) : QWidget(parent) {
 
 void CanvasSettingsPanel::SetupUI() {
     auto* mainLayout = new QVBoxLayout(this);
-    mainLayout->setContentsMargins(6, 6, 6, 6);
-    mainLayout->setSpacing(8);
+    mainLayout->setContentsMargins(6, 6, 6, 4);
+    mainLayout->setSpacing(6);
 
     // Title Header
     titleLabel_ = CreateSectionTitleLabel("Canvas Settings", this);
     mainLayout->addWidget(titleLabel_);
 
     // Subtitle
-    subTitleLabel_ = new QLabel("Settings for Canvas Utama", this);
+    subTitleLabel_ = new QLabel("Settings for Canvas", this);
     subTitleLabel_->setEnabled(false);
     QFont subF = subTitleLabel_->font();
     subF.setPointSize(9);
@@ -39,11 +39,14 @@ void CanvasSettingsPanel::SetupUI() {
     auto* sizeLayout = new QGridLayout(sizeWidget);
     sizeLayout->setContentsMargins(0, 0, 0, 0);
     sizeLayout->setSpacing(6);
+    sizeLayout->setColumnStretch(0, 1);
+    sizeLayout->setColumnStretch(1, 1);
 
     auto* lblSize = new QLabel("Canvas Size:", sizeWidget);
     sizeLayout->addWidget(lblSize, 0, 0, 1, 2);
 
     sizePresetCombo_ = new QComboBox(sizeWidget);
+    sizePresetCombo_->setFixedHeight(24);
     sizePresetCombo_->addItem("1920 x 1080 (FHD 16:9)", "1920x1080");
     sizePresetCombo_->addItem("1280 x 720 (HD 16:9)", "1280x720");
     sizePresetCombo_->addItem("2560 x 1440 (2K 16:9)", "2560x1440");
@@ -58,6 +61,8 @@ void CanvasSettingsPanel::SetupUI() {
     spinWidth_->setRange(100, 16384);
     spinWidth_->setValue(1920);
     spinWidth_->setSuffix(" px W");
+    spinWidth_->setFixedHeight(24);
+    spinWidth_->setMinimumWidth(92);
     connect(spinWidth_, QOverload<int>::of(&QSpinBox::valueChanged), this, &CanvasSettingsPanel::OnCustomSizeChanged);
     sizeLayout->addWidget(spinWidth_, 2, 0);
 
@@ -65,6 +70,8 @@ void CanvasSettingsPanel::SetupUI() {
     spinHeight_->setRange(100, 16384);
     spinHeight_->setValue(1080);
     spinHeight_->setSuffix(" px H");
+    spinHeight_->setFixedHeight(24);
+    spinHeight_->setMinimumWidth(92);
     connect(spinHeight_, QOverload<int>::of(&QSpinBox::valueChanged), this, &CanvasSettingsPanel::OnCustomSizeChanged);
     sizeLayout->addWidget(spinHeight_, 2, 1);
 
@@ -75,6 +82,7 @@ void CanvasSettingsPanel::SetupUI() {
     mainLayout->addWidget(lblProjector);
 
     monitorCombo_ = new QComboBox(this);
+    monitorCombo_->setFixedHeight(24);
     connect(monitorCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &CanvasSettingsPanel::OnMonitorIndexChanged);
     mainLayout->addWidget(monitorCombo_);
 
@@ -91,7 +99,10 @@ void CanvasSettingsPanel::SetupUI() {
     connect(btnWindowProjector_, &QPushButton::clicked, this, &CanvasSettingsPanel::OnToggleWindowProjector);
     mainLayout->addWidget(btnWindowProjector_);
 
-    mainLayout->addStretch(1);
+    auto* divider = new QFrame(this);
+    divider->setFrameShape(QFrame::HLine);
+    divider->setFrameShadow(QFrame::Sunken);
+    mainLayout->addWidget(divider);
 }
 
 void CanvasSettingsPanel::RefreshPanel() {

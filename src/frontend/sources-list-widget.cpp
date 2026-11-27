@@ -15,13 +15,13 @@ namespace {
 
 QString SourceTypeBadgeText(SourceType type) {
     switch (type) {
-    case SourceType::Frame:      return "FRM";
-    case SourceType::ProgramOut: return "PGM";
-    case SourceType::Scene:      return "SCN";
-    case SourceType::Canvas:     return "CNV";
-    case SourceType::ObsSource:  return "SRC";
+    case SourceType::Frame:      return "Frame";
+    case SourceType::ProgramOut: return "Program";
+    case SourceType::Scene:      return "Scene";
+    case SourceType::Canvas:     return "Canvas";
+    case SourceType::ObsSource:  return "Source";
     }
-    return "SRC";
+    return "Source";
 }
 
 QWidget* CreateSourceRowWidget(QListWidget* parentList,
@@ -35,11 +35,11 @@ QWidget* CreateSourceRowWidget(QListWidget* parentList,
     row->setStyleSheet("QWidget { background: transparent; }");
 
     auto* layout = new QHBoxLayout(row);
-    layout->setContentsMargins(4, 1, 2, 1);
+    layout->setContentsMargins(6, 2, 4, 2);
     layout->setSpacing(6);
 
     auto* badge = new QLabel(SourceTypeBadgeText(src.type), row);
-    badge->setFixedWidth(28);
+    badge->setFixedSize(48, 20);
     badge->setAlignment(Qt::AlignCenter);
     badge->setFrameShape(QFrame::StyledPanel);
     badge->setStyleSheet("background: transparent;");
@@ -66,7 +66,7 @@ QWidget* CreateSourceRowWidget(QListWidget* parentList,
         row, true);
     btnEye->setFocusPolicy(Qt::NoFocus);
     btnEye->setToolTip(src.visible ? "Hide" : "Show");
-    QObject::connect(btnEye, &QPushButton::clicked, row, [canvasId, sid = src.id, nextVis = !src.visible]() {
+    QObject::connect(btnEye, &QAbstractButton::clicked, row, [canvasId, sid = src.id, nextVis = !src.visible]() {
         DisplayModel::Instance().SetSourceVisible(canvasId, sid, nextVis);
     });
     layout->addWidget(btnEye);
@@ -76,7 +76,7 @@ QWidget* CreateSourceRowWidget(QListWidget* parentList,
         row, true);
     btnLock->setFocusPolicy(Qt::NoFocus);
     btnLock->setToolTip(src.locked ? "Unlock" : "Lock");
-    QObject::connect(btnLock, &QPushButton::clicked, row, [canvasId, sid = src.id, nextLock = !src.locked]() {
+    QObject::connect(btnLock, &QAbstractButton::clicked, row, [canvasId, sid = src.id, nextLock = !src.locked]() {
         DisplayModel::Instance().SetSourceLocked(canvasId, sid, nextLock);
     });
     layout->addWidget(btnLock);
@@ -171,7 +171,7 @@ void SourcesListWidget::SetupUI() {
     // Draggable Splitter for Upper Zone (Frames) and Lower Zone (Input Sources)
     splitter_ = new QSplitter(Qt::Vertical, this);
     splitter_->setChildrenCollapsible(false);
-    splitter_->setHandleWidth(5);
+    splitter_->setHandleWidth(4);
     splitter_->addWidget(framesList_);
     splitter_->addWidget(inputsList_);
     splitter_->setSizes({160, 120});
@@ -180,28 +180,29 @@ void SourcesListWidget::SetupUI() {
 
     // Bottom Action Bar (+, trash, up, down)
     auto* bottomBar = new QWidget(this);
+    bottomBar->setFixedHeight(28);
     auto* bottomLayout = new QHBoxLayout(bottomBar);
-    bottomLayout->setContentsMargins(0, 0, 0, 0);
+    bottomLayout->setContentsMargins(0, 1, 0, 1);
     bottomLayout->setSpacing(4);
 
-    btnAdd_ = new MiniIconButton(MiniIconButton::IconType::Add, this);
+    btnAdd_ = new MiniIconButton(MiniIconButton::IconType::Add, bottomBar);
     btnAdd_->setToolTip("Add Canvas Source / Frame");
-    connect(btnAdd_, &QPushButton::clicked, this, &SourcesListWidget::OnAddSourceMenu);
+    connect(btnAdd_, &QAbstractButton::clicked, this, &SourcesListWidget::OnAddSourceMenu);
     bottomLayout->addWidget(btnAdd_);
 
-    btnDelete_ = new MiniIconButton(MiniIconButton::IconType::Delete, this);
+    btnDelete_ = new MiniIconButton(MiniIconButton::IconType::Delete, bottomBar);
     btnDelete_->setToolTip("Delete Selected Source/Frame");
-    connect(btnDelete_, &QPushButton::clicked, this, &SourcesListWidget::OnDeleteSource);
+    connect(btnDelete_, &QAbstractButton::clicked, this, &SourcesListWidget::OnDeleteSource);
     bottomLayout->addWidget(btnDelete_);
 
-    btnUp_ = new MiniIconButton(MiniIconButton::IconType::Up, this);
+    btnUp_ = new MiniIconButton(MiniIconButton::IconType::Up, bottomBar);
     btnUp_->setToolTip("Move Source/Frame Up");
-    connect(btnUp_, &QPushButton::clicked, this, &SourcesListWidget::OnMoveUp);
+    connect(btnUp_, &QAbstractButton::clicked, this, &SourcesListWidget::OnMoveUp);
     bottomLayout->addWidget(btnUp_);
 
-    btnDown_ = new MiniIconButton(MiniIconButton::IconType::Down, this);
+    btnDown_ = new MiniIconButton(MiniIconButton::IconType::Down, bottomBar);
     btnDown_->setToolTip("Move Source/Frame Down");
-    connect(btnDown_, &QPushButton::clicked, this, &SourcesListWidget::OnMoveDown);
+    connect(btnDown_, &QAbstractButton::clicked, this, &SourcesListWidget::OnMoveDown);
     bottomLayout->addWidget(btnDown_);
 
     bottomLayout->addStretch(1);
@@ -229,7 +230,7 @@ void SourcesListWidget::RefreshList() {
         auto* f = frames[i];
         auto* item = new QListWidgetItem(framesList_);
         item->setData(Qt::UserRole, QString::fromStdString(f->id));
-        item->setSizeHint(QSize(0, 26));
+        item->setSizeHint(QSize(0, 28));
         framesList_->setItemWidget(
             item, CreateSourceRowWidget(framesList_, canvas->id, *f, true, QString::fromStdString(f->name)));
         if (f->id == selId) {
@@ -247,7 +248,7 @@ void SourcesListWidget::RefreshList() {
         }
         auto* item = new QListWidgetItem(inputsList_);
         item->setData(Qt::UserRole, QString::fromStdString(in->id));
-        item->setSizeHint(QSize(0, 26));
+        item->setSizeHint(QSize(0, 28));
         inputsList_->setItemWidget(
             item, CreateSourceRowWidget(inputsList_, canvas->id, *in, false, label));
         if (in->id == selId) {
@@ -267,20 +268,20 @@ void SourcesListWidget::PopulateAddMenu(QMenu* menu) {
     auto* canvas = DisplayModel::Instance().GetActiveCanvas();
     if (!canvas) return;
 
-    // 1. FRAME
-    menu->addAction("FRAME (Output Slice)", [this, cid = canvas->id]() {
+    // 1. Frame
+    menu->addAction("Frame (Output Slice)", [this, cid = canvas->id]() {
         DisplayModel::Instance().AddSource(cid, SourceType::Frame);
     });
 
     menu->addSeparator();
 
-    // 2. PROGRAM OUT
-    menu->addAction("PROGRAM OUT", [this, cid = canvas->id]() {
-        DisplayModel::Instance().AddSource(cid, SourceType::ProgramOut, "PROGRAM OUT");
+    // 2. Program Out
+    menu->addAction("Program Out", [this, cid = canvas->id]() {
+        DisplayModel::Instance().AddSource(cid, SourceType::ProgramOut, "Program Out");
     });
 
-    // 3. SCENE
-    auto* sceneSub = menu->addMenu("SCENE");
+    // 3. Scene
+    auto* sceneSub = menu->addMenu("Scene");
     char** sceneNames = obs_frontend_get_scene_names();
     if (sceneNames) {
         for (char** name = sceneNames; *name != nullptr; ++name) {
@@ -292,8 +293,8 @@ void SourcesListWidget::PopulateAddMenu(QMenu* menu) {
         bfree(sceneNames);
     }
 
-    // 4. CANVAS
-    auto* canvasSub = menu->addMenu("CANVAS");
+    // 4. Canvas
+    auto* canvasSub = menu->addMenu("Canvas");
     const auto& config = DisplayModel::Instance().GetConfig();
     for (const auto& c : config.canvases) {
         if (c.id != canvas->id) {
@@ -303,8 +304,8 @@ void SourcesListWidget::PopulateAddMenu(QMenu* menu) {
         }
     }
 
-    // 5. OBS SOURCE
-    auto* srcSub = menu->addMenu("SOURCE");
+    // 5. OBS Source
+    auto* srcSub = menu->addMenu("Source");
     obs_enum_sources([](void* param, obs_source_t* source) -> bool {
         auto* subMenu = static_cast<QMenu*>(param);
         if (source && subMenu) {

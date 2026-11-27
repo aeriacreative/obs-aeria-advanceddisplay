@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QAbstractButton>
 #include <QColor>
 #include <QEvent>
 #include <QFrame>
@@ -8,6 +9,7 @@
 #include <QPainterPath>
 #include <QPalette>
 #include <QPushButton>
+#include <QSizePolicy>
 #include <QStyle>
 #include <QWidget>
 #include <obs-frontend-api.h>
@@ -63,20 +65,26 @@ inline void GetObsAccessibilityColors(QColor& outRed, QColor& outGreen, QColor& 
 
 // ─── Palette-Aware Vector Icon Button (Adapts to any active OBS Theme) ───────
 
-class MiniIconButton : public QPushButton {
+class MiniIconButton : public QAbstractButton {
 public:
     enum class IconType {
         Add, Delete, Up, Down, Snap, Undo, Redo, Menu, Reset, Hand,
+        ZoomOut, ZoomIn,
         EyeVisible, EyeHidden, LockClosed, LockOpen
     };
 
     explicit MiniIconButton(IconType type, QWidget* parent = nullptr, bool frameless = false)
-        : QPushButton(parent), type_(type), frameless_(frameless)
+        : QAbstractButton(parent), type_(type), frameless_(frameless),
+          size_px_(frameless ? 22 : 26)
     {
-        setFixedSize(frameless ? 20 : 24, frameless ? 20 : 24);
+        setFixedSize(size_px_, size_px_);
+        setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+        setAttribute(Qt::WA_Hover, true);
         setCursor(Qt::PointingHandCursor);
-        setFlat(true);
     }
+
+    QSize sizeHint() const override { return QSize(size_px_, size_px_); }
+    QSize minimumSizeHint() const override { return QSize(size_px_, size_px_); }
 
     void SetActive(bool active) {
         if (active_ != active) {
@@ -95,7 +103,7 @@ public:
 
 protected:
     void changeEvent(QEvent* event) override {
-        QPushButton::changeEvent(event);
+        QAbstractButton::changeEvent(event);
         if (event->type() == QEvent::PaletteChange || event->type() == QEvent::StyleChange) {
             update();
         }
@@ -114,7 +122,7 @@ protected:
         const QColor borderNormal = pal.color(QPalette::Mid);
 
         if (!frameless_) {
-            QRect r = rect().adjusted(1, 1, -1, -1);
+            QRectF r(0.5, 0.5, width() - 1.0, height() - 1.0);
             QColor bg = btnBase;
             QColor border = borderNormal;
             if (!isEnabled()) {
@@ -131,13 +139,13 @@ protected:
             }
             p.setBrush(bg);
             p.setPen(border);
-            p.drawRoundedRect(r, 3, 3);
+            p.drawRoundedRect(r, 3.0, 3.0);
         } else if (underMouse()) {
             QColor hoverFill = pal.color(QPalette::WindowText);
-            hoverFill.setAlpha(32);
+            hoverFill.setAlpha(36);
             p.setBrush(hoverFill);
             p.setPen(Qt::NoPen);
-            p.drawRoundedRect(rect().adjusted(1, 1, -1, -1), 3, 3);
+            p.drawRoundedRect(QRectF(1.0, 1.0, width() - 2.0, height() - 2.0), 3.0, 3.0);
         }
 
         QColor iconColor = active_ ? pal.color(QPalette::HighlightedText) : pal.color(QPalette::ButtonText);
@@ -145,99 +153,108 @@ protected:
             iconColor = pal.color(QPalette::Disabled, QPalette::ButtonText);
         } else if (type_ == IconType::EyeHidden || type_ == IconType::LockOpen) {
             iconColor = pal.color(QPalette::WindowText);
-            iconColor.setAlpha(underMouse() ? 220 : 120);
+            iconColor.setAlpha(underMouse() ? 230 : 155);
         }
 
-        p.setPen(QPen(iconColor, 1.5f, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setPen(QPen(iconColor, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         p.setBrush(Qt::NoBrush);
 
-        int cx = width() / 2;
-        int cy = height() / 2;
+        const qreal cx = width() * 0.5;
+        const qreal cy = height() * 0.5;
 
         switch (type_) {
         case IconType::Add:
-            p.drawLine(cx - 4, cy, cx + 4, cy);
-            p.drawLine(cx, cy - 4, cx, cy + 4);
+        case IconType::ZoomIn:
+            p.drawLine(QPointF(cx - 4.5, cy), QPointF(cx + 4.5, cy));
+            p.drawLine(QPointF(cx, cy - 4.5), QPointF(cx, cy + 4.5));
+            break;
+        case IconType::ZoomOut:
+            p.drawLine(QPointF(cx - 4.5, cy), QPointF(cx + 4.5, cy));
             break;
         case IconType::Delete:
-            p.drawLine(cx - 4, cy - 3, cx + 4, cy - 3);
-            p.drawLine(cx - 2, cy - 5, cx + 2, cy - 5);
-            p.drawRect(cx - 3, cy - 3, 6, 8);
-            p.drawLine(cx - 1, cy - 1, cx - 1, cy + 3);
-            p.drawLine(cx + 1, cy - 1, cx + 1, cy + 3);
+            p.drawLine(QPointF(cx - 4.5, cy - 3.0), QPointF(cx + 4.5, cy - 3.0));
+            p.drawLine(QPointF(cx - 2.0, cy - 5.0), QPointF(cx + 2.0, cy - 5.0));
+            p.drawRect(QRectF(cx - 3.2, cy - 3.0, 6.4, 8.0));
+            p.drawLine(QPointF(cx - 1.2, cy - 0.8), QPointF(cx - 1.2, cy + 3.0));
+            p.drawLine(QPointF(cx + 1.2, cy - 0.8), QPointF(cx + 1.2, cy + 3.0));
             break;
         case IconType::Up:
-            p.drawLine(cx - 4, cy + 2, cx, cy - 2);
-            p.drawLine(cx, cy - 2, cx + 4, cy + 2);
+            p.drawLine(QPointF(cx - 4.0, cy + 2.0), QPointF(cx, cy - 2.0));
+            p.drawLine(QPointF(cx, cy - 2.0), QPointF(cx + 4.0, cy + 2.0));
             break;
         case IconType::Down:
-            p.drawLine(cx - 4, cy - 2, cx, cy + 2);
-            p.drawLine(cx, cy + 2, cx + 4, cy - 2);
+            p.drawLine(QPointF(cx - 4.0, cy - 2.0), QPointF(cx, cy + 2.0));
+            p.drawLine(QPointF(cx, cy + 2.0), QPointF(cx + 4.0, cy - 2.0));
             break;
         case IconType::Snap: {
-            p.drawArc(cx - 4, cy - 4, 8, 8, 0, 180 * 16);
-            p.drawLine(cx - 4, cy, cx - 4, cy + 4);
-            p.drawLine(cx + 4, cy, cx + 4, cy + 4);
-            p.setPen(QPen(iconColor, 2.0f, Qt::SolidLine, Qt::FlatCap));
-            p.drawLine(cx - 4, cy + 3, cx - 4, cy + 5);
-            p.drawLine(cx + 4, cy + 3, cx + 4, cy + 5);
+            p.drawArc(QRectF(cx - 4.0, cy - 4.5, 8.0, 8.0), 0, 180 * 16);
+            p.drawLine(QPointF(cx - 4.0, cy - 0.5), QPointF(cx - 4.0, cy + 4.0));
+            p.drawLine(QPointF(cx + 4.0, cy - 0.5), QPointF(cx + 4.0, cy + 4.0));
+            p.setPen(QPen(iconColor, 2.0, Qt::SolidLine, Qt::FlatCap));
+            p.drawLine(QPointF(cx - 4.0, cy + 3.0), QPointF(cx - 4.0, cy + 5.0));
+            p.drawLine(QPointF(cx + 4.0, cy + 3.0), QPointF(cx + 4.0, cy + 5.0));
             break;
         }
         case IconType::Undo:
-            p.drawLine(cx + 4, cy - 3, cx - 2, cy - 3);
-            p.drawLine(cx - 2, cy - 3, cx + 1, cy - 6);
-            p.drawLine(cx - 2, cy - 3, cx + 1, cy);
-            p.drawArc(cx - 2, cy - 3, 7, 7, 90 * 16, -180 * 16);
+            p.drawLine(QPointF(cx + 4.0, cy - 3.0), QPointF(cx - 2.0, cy - 3.0));
+            p.drawLine(QPointF(cx - 2.0, cy - 3.0), QPointF(cx + 1.0, cy - 6.0));
+            p.drawLine(QPointF(cx - 2.0, cy - 3.0), QPointF(cx + 1.0, cy));
+            p.drawArc(QRectF(cx - 2.0, cy - 3.0, 7.0, 7.0), 90 * 16, -180 * 16);
             break;
         case IconType::Redo:
-            p.drawLine(cx - 4, cy - 3, cx + 2, cy - 3);
-            p.drawLine(cx + 2, cy - 3, cx - 1, cy - 6);
-            p.drawLine(cx + 2, cy - 3, cx - 1, cy);
-            p.drawArc(cx - 5, cy - 3, 7, 7, 90 * 16, 180 * 16);
+            p.drawLine(QPointF(cx - 4.0, cy - 3.0), QPointF(cx + 2.0, cy - 3.0));
+            p.drawLine(QPointF(cx + 2.0, cy - 3.0), QPointF(cx - 1.0, cy - 6.0));
+            p.drawLine(QPointF(cx + 2.0, cy - 3.0), QPointF(cx - 1.0, cy));
+            p.drawArc(QRectF(cx - 5.0, cy - 3.0, 7.0, 7.0), 90 * 16, 180 * 16);
             break;
         case IconType::Menu:
-            p.drawLine(cx - 4, cy - 4, cx + 4, cy - 4);
-            p.drawLine(cx - 4, cy, cx + 4, cy);
-            p.drawLine(cx - 4, cy + 4, cx + 4, cy + 4);
+            p.drawLine(QPointF(cx - 4.5, cy - 4.0), QPointF(cx + 4.5, cy - 4.0));
+            p.drawLine(QPointF(cx - 4.5, cy), QPointF(cx + 4.5, cy));
+            p.drawLine(QPointF(cx - 4.5, cy + 4.0), QPointF(cx + 4.5, cy + 4.0));
             break;
         case IconType::Reset:
-            p.drawArc(cx - 4, cy - 4, 8, 8, 45 * 16, 270 * 16);
-            p.drawLine(cx + 1, cy - 5, cx + 4, cy - 3);
-            p.drawLine(cx + 4, cy - 3, cx + 1, cy - 1);
+            p.drawArc(QRectF(cx - 4.0, cy - 4.0, 8.0, 8.0), 45 * 16, 270 * 16);
+            p.drawLine(QPointF(cx + 1.0, cy - 5.0), QPointF(cx + 4.0, cy - 3.0));
+            p.drawLine(QPointF(cx + 4.0, cy - 3.0), QPointF(cx + 1.0, cy - 1.0));
             break;
         case IconType::Hand:
-            p.drawLine(cx - 3, cy - 5, cx - 3, cy + 1);
-            p.drawLine(cx - 1, cy - 6, cx - 1, cy + 1);
-            p.drawLine(cx + 1, cy - 5, cx + 1, cy + 1);
-            p.drawLine(cx + 3, cy - 3, cx + 3, cy + 1);
-            p.drawLine(cx - 5, cy, cx - 3, cy + 1);
-            p.drawArc(cx - 4, cy - 1, 8, 6, 180 * 16, 180 * 16);
+            p.drawLine(QPointF(cx - 3.0, cy - 5.0), QPointF(cx - 3.0, cy + 1.0));
+            p.drawLine(QPointF(cx - 1.0, cy - 6.0), QPointF(cx - 1.0, cy + 1.0));
+            p.drawLine(QPointF(cx + 1.0, cy - 5.0), QPointF(cx + 1.0, cy + 1.0));
+            p.drawLine(QPointF(cx + 3.0, cy - 3.0), QPointF(cx + 3.0, cy + 1.0));
+            p.drawLine(QPointF(cx - 5.0, cy), QPointF(cx - 3.0, cy + 1.0));
+            p.drawArc(QRectF(cx - 4.0, cy - 1.0, 8.0, 6.0), 180 * 16, 180 * 16);
             break;
         case IconType::EyeVisible:
         case IconType::EyeHidden: {
             QPainterPath eye;
-            eye.moveTo(cx - 6, cy);
-            eye.quadTo(cx, cy - 5, cx + 6, cy);
-            eye.quadTo(cx, cy + 5, cx - 6, cy);
+            eye.moveTo(cx - 6.5, cy);
+            eye.quadTo(cx, cy - 5.5, cx + 6.5, cy);
+            eye.quadTo(cx, cy + 5.5, cx - 6.5, cy);
             p.drawPath(eye);
             if (type_ == IconType::EyeVisible) {
                 p.setBrush(iconColor);
-                p.drawEllipse(QPoint(cx, cy), 2, 2);
+                p.setPen(Qt::NoPen);
+                p.drawEllipse(QPointF(cx, cy), 2.2, 2.2);
             } else {
-                p.drawLine(cx - 5, cy + 4, cx + 5, cy - 4);
+                p.drawLine(QPointF(cx - 5.2, cy + 4.4), QPointF(cx + 5.2, cy - 4.4));
             }
             break;
         }
         case IconType::LockClosed: {
             p.setBrush(iconColor);
-            p.drawRoundedRect(cx - 4, cy - 1, 8, 6, 1, 1);
+            p.drawRoundedRect(QRectF(cx - 4.2, cy - 0.5, 8.4, 6.2), 1.4, 1.4);
             p.setBrush(Qt::NoBrush);
-            p.drawArc(cx - 3, cy - 5, 6, 6, 0, 180 * 16);
+            p.drawArc(QRectF(cx - 2.8, cy - 5.5, 5.6, 5.6), 0, 180 * 16);
+            p.drawLine(QPointF(cx - 2.8, cy - 2.7), QPointF(cx - 2.8, cy - 0.5));
+            p.drawLine(QPointF(cx + 2.8, cy - 2.7), QPointF(cx + 2.8, cy - 0.5));
             break;
         }
         case IconType::LockOpen:
-            p.drawRoundedRect(cx - 4, cy - 1, 8, 6, 1, 1);
-            p.drawArc(cx - 1, cy - 6, 6, 6, 0, 180 * 16);
+            p.setBrush(Qt::NoBrush);
+            p.drawRoundedRect(QRectF(cx - 4.2, cy - 0.5, 8.4, 6.2), 1.4, 1.4);
+            p.drawArc(QRectF(cx - 0.6, cy - 6.0, 5.6, 5.6), 0, 180 * 16);
+            p.drawLine(QPointF(cx - 0.6, cy - 3.2), QPointF(cx - 0.6, cy - 0.5));
             break;
         }
     }
@@ -246,6 +263,7 @@ private:
     IconType type_;
     bool frameless_ = false;
     bool active_ = false;
+    int size_px_ = 26;
 };
 
 } // namespace AeriaDisplay

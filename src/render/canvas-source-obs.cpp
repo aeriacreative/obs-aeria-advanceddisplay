@@ -10,18 +10,31 @@
 #include <mutex>
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace AeriaDisplay {
 
 namespace {
+    struct CanvasSourceContext;
+
+    constexpr int kMaxRenderDepth = 8;
+
     static gs_effect_t* s_homographyEffect = nullptr;
     static gs_effect_t* s_meshEffect = nullptr;
     static gs_texrender_t* s_fallbackTexRender = nullptr;
     static gs_texrender_t* s_previewTexRender = nullptr;
-    static gs_texrender_t* s_cropTexRender[4] = {nullptr, nullptr, nullptr, nullptr};
+    static gs_texrender_t* s_cropTexRender[kMaxRenderDepth] = {};
     static std::unordered_map<std::string, obs_source_t*> s_canvasSourceMap;
+    static std::unordered_map<obs_source_t*, std::string> s_sourceToCanvasId;
     static std::mutex s_sourceMapMutex;
+    static std::mutex s_cycleLogMutex;
+    static std::unordered_set<std::string> s_loggedCycles;
+
     static thread_local int s_renderDepth = 0;
+    static thread_local std::unordered_set<std::string> t_activeCanvasIds;
+    static thread_local std::unordered_set<obs_source_t*> t_activeRenderSources;
+    static thread_local std::unordered_set<gs_texrender_t*> t_activeTexRenders;
+    static thread_local std::unordered_set<CanvasSourceContext*> t_syncingContexts;
 
     static const char* kHomographyShaderSource = R"(
 uniform float4x4 ViewProj;
@@ -202,6 +215,266 @@ technique Draw
         }
     }
 
+    struct ScopedRenderDepth {
+        bool entered = false;
+        explicit ScopedRenderDepth(int maxDepth) {
+            if (s_renderDepth < maxDepth) {
+                ++s_renderDepth;
+                entered = true;
+            }
+        }
+        ~ScopedRenderDepth() {
+            if (entered) {
+                --s_renderDepth;
+            }
+        }
+    };
+
+    struct ScopedCanvasGuard {
+        std::string id;
+        bool inserted = false;
+        explicit ScopedCanvasGuard(const std::string& canvasId) : id(canvasId) {
+            if (!id.empty() && t_activeCanvasIds.find(id) == t_activeCanvasIds.end()) {
+                t_activeCanvasIds.insert(id);
+                inserted = true;
+            }
+        }
+        ~ScopedCanvasGuard() {
+            if (inserted) {
+                t_activeCanvasIds.erase(id);
+            }
+        }
+    };
+
+    struct ScopedSourceGuard {
+        obs_source_t* src = nullptr;
+        bool inserted = false;
+        explicit ScopedSourceGuard(obs_source_t* s) : src(s) {
+            if (src && t_activeRenderSources.find(src) == t_activeRenderSources.end()) {
+                t_activeRenderSources.insert(src);
+                inserted = true;
+            }
+        }
+        ~ScopedSourceGuard() {
+            if (inserted) {
+                t_activeRenderSources.erase(src);
+            }
+        }
+    };
+
+    struct ScopedTexRenderGuard {
+        gs_texrender_t* tr = nullptr;
+        bool inserted = false;
+        explicit ScopedTexRenderGuard(gs_texrender_t* t) : tr(t) {
+            if (tr && t_activeTexRenders.find(tr) == t_activeTexRenders.end()) {
+                t_activeTexRenders.insert(tr);
+                inserted = true;
+            }
+        }
+        ~ScopedTexRenderGuard() {
+            if (inserted) {
+                t_activeTexRenders.erase(tr);
+            }
+        }
+    };
+
+    struct ScopedSyncContextGuard {
+        CanvasSourceContext* ctx = nullptr;
+        bool inserted = false;
+        explicit ScopedSyncContextGuard(CanvasSourceContext* c) : ctx(c) {
+            if (ctx && t_syncingContexts.find(ctx) == t_syncingContexts.end()) {
+                t_syncingContexts.insert(ctx);
+                inserted = true;
+            }
+        }
+        ~ScopedSyncContextGuard() {
+            if (inserted) {
+                t_syncingContexts.erase(ctx);
+            }
+        }
+    };
+
+    std::string LookupCanvasIdForObsSource(obs_source_t* src) {
+        if (!src) return {};
+        {
+            std::lock_guard<std::mutex> lock(s_sourceMapMutex);
+            auto it = s_sourceToCanvasId.find(src);
+            if (it != s_sourceToCanvasId.end()) {
+                return it->second;
+            }
+        }
+        obs_data_t* settings = obs_source_get_settings(src);
+        std::string cid;
+        if (settings) {
+            const char* raw = obs_data_get_string(settings, "canvas_id");
+            if (raw) cid = raw;
+            obs_data_release(settings);
+        }
+        return cid;
+    }
+
+    bool DoesObsSourceContainBlockedCanvas(obs_source_t* source,
+                                           const std::unordered_set<std::string>& blockedCanvasIds,
+                                           std::unordered_set<obs_source_t*>& visitedSources,
+                                           std::unordered_set<std::string>& visitedCanvases,
+                                           bool activeOnly);
+
+    bool DoesCanvasReachBlocked(const std::string& canvasId,
+                                const std::unordered_set<std::string>& blockedCanvasIds,
+                                std::unordered_set<std::string>& visitedCanvases,
+                                std::unordered_set<obs_source_t*>& visitedSources,
+                                bool activeOnly) {
+        if (canvasId.empty() || blockedCanvasIds.empty()) return false;
+        if (blockedCanvasIds.count(canvasId) > 0) return true;
+        if (visitedCanvases.count(canvasId) > 0) return false;
+        visitedCanvases.insert(canvasId);
+
+        VirtualCanvas vc;
+        if (!DisplayModel::Instance().GetCanvasSnapshot(canvasId, vc)) {
+            return false;
+        }
+
+        for (const auto& s : vc.sources) {
+            if (IsFrameType(s.type) || (activeOnly && !s.visible)) continue;
+            if (s.type == SourceType::Canvas) {
+                if (DoesCanvasReachBlocked(s.target_name, blockedCanvasIds, visitedCanvases, visitedSources, activeOnly)) {
+                    return true;
+                }
+            } else if ((s.type == SourceType::Scene || s.type == SourceType::ObsSource) && !s.target_name.empty()) {
+                obs_source_t* child = obs_get_source_by_name(s.target_name.c_str());
+                if (child) {
+                    bool blocked = DoesObsSourceContainBlockedCanvas(
+                        child, blockedCanvasIds, visitedSources, visitedCanvases, activeOnly);
+                    obs_source_release(child);
+                    if (blocked) return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    struct DirectEnumChildrenState {
+        std::vector<obs_source_t*>* outChildren = nullptr;
+    };
+
+    void CollectDirectChildCallback(obs_source_t* /*parent*/, obs_source_t* child, void* param) {
+        auto* state = static_cast<DirectEnumChildrenState*>(param);
+        if (!state || !state->outChildren || !child) return;
+        obs_source_t* ref = obs_source_get_ref(child);
+        if (ref) {
+            state->outChildren->push_back(ref);
+        }
+    }
+
+    struct FullTreeCanvasCollector {
+        std::unordered_set<obs_source_t*>* visitedSources = nullptr;
+        std::vector<std::string>* foundCanvasIds = nullptr;
+    };
+
+    void CollectFullTreeCanvasCallback(obs_source_t* /*parent*/, obs_source_t* child, void* param) {
+        auto* state = static_cast<FullTreeCanvasCollector*>(param);
+        if (!state || !child) return;
+        if (state->visitedSources->count(child) > 0) return;
+        state->visitedSources->insert(child);
+
+        const char* id = obs_source_get_id(child);
+        if (id && std::strcmp(id, "aeria_advanceddisplay_canvas_source") == 0) {
+            std::string cid = LookupCanvasIdForObsSource(child);
+            if (!cid.empty()) {
+                state->foundCanvasIds->push_back(std::move(cid));
+            }
+        }
+    }
+
+    bool DoesObsSourceContainBlockedCanvas(obs_source_t* source,
+                                           const std::unordered_set<std::string>& blockedCanvasIds,
+                                           std::unordered_set<obs_source_t*>& visitedSources,
+                                           std::unordered_set<std::string>& visitedCanvases,
+                                           bool activeOnly) {
+        if (!source || blockedCanvasIds.empty()) return false;
+
+        if (!activeOnly) {
+            std::vector<std::string> foundCanvasIds;
+            if (t_activeRenderSources.count(source) > 0) return true;
+            if (visitedSources.count(source) == 0) {
+                visitedSources.insert(source);
+                const char* id = obs_source_get_id(source);
+                if (id && std::strcmp(id, "aeria_advanceddisplay_canvas_source") == 0) {
+                    std::string cid = LookupCanvasIdForObsSource(source);
+                    if (!cid.empty()) foundCanvasIds.push_back(std::move(cid));
+                }
+                FullTreeCanvasCollector collector{&visitedSources, &foundCanvasIds};
+                obs_source_enum_full_tree(source, CollectFullTreeCanvasCallback, &collector);
+            }
+            for (const auto& cid : foundCanvasIds) {
+                if (DoesCanvasReachBlocked(cid, blockedCanvasIds, visitedCanvases, visitedSources, false)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        // Iterative active-source BFS: each obs_source_enum_active_sources returns and
+        // unlocks before we visit any child or call GetCanvasSnapshot.
+        std::vector<obs_source_t*> worklist;
+        obs_source_t* rootRef = obs_source_get_ref(source);
+        if (rootRef) worklist.push_back(rootRef);
+
+        bool foundCycle = false;
+        while (!worklist.empty() && !foundCycle) {
+            obs_source_t* cur = worklist.back();
+            worklist.pop_back();
+
+            if (t_activeRenderSources.count(cur) > 0) {
+                foundCycle = true;
+                obs_source_release(cur);
+                break;
+            }
+
+            if (visitedSources.count(cur) == 0) {
+                visitedSources.insert(cur);
+
+                const char* id = obs_source_get_id(cur);
+                if (id && std::strcmp(id, "aeria_advanceddisplay_canvas_source") == 0) {
+                    std::string cid = LookupCanvasIdForObsSource(cur);
+                    if (!cid.empty() &&
+                        DoesCanvasReachBlocked(cid, blockedCanvasIds, visitedCanvases, visitedSources, true)) {
+                        foundCycle = true;
+                        obs_source_release(cur);
+                        break;
+                    }
+                }
+
+                std::vector<obs_source_t*> children;
+                DirectEnumChildrenState childState{&children};
+                obs_source_enum_active_sources(cur, CollectDirectChildCallback, &childState);
+                for (obs_source_t* c : children) {
+                    if (visitedSources.count(c) == 0) {
+                        worklist.push_back(c);
+                    } else {
+                        obs_source_release(c);
+                    }
+                }
+            }
+            obs_source_release(cur);
+        }
+
+        for (obs_source_t* leftover : worklist) {
+            obs_source_release(leftover);
+        }
+        return foundCycle;
+    }
+
+    void LogCycleOnce(const std::string& ownerCanvasId, const char* targetName) {
+        std::string key = ownerCanvasId + "|" + (targetName ? targetName : "");
+        std::lock_guard<std::mutex> lock(s_cycleLogMutex);
+        if (s_loggedCycles.insert(key).second) {
+            blog(LOG_WARNING,
+                 "[aeria-advanceddisplay] Feedback loop prevented: '%s' contains active canvas '%s', skipping recursive layer.",
+                 targetName ? targetName : "(unknown)", ownerCanvasId.c_str());
+        }
+    }
+
     void CollectDesiredInputSourceNames(const std::string& canvasId,
                                         std::unordered_set<std::string>& outNames,
                                         std::unordered_set<std::string>& visitedCanvases) {
@@ -225,19 +498,25 @@ technique Draw
 
     void ReleaseContextInputRefs(CanvasSourceContext* ctx) {
         if (!ctx) return;
-        std::lock_guard<std::mutex> lock(ctx->refs_mutex);
-        for (auto& kv : ctx->active_input_sources) {
+        std::unordered_map<std::string, obs_source_t*> toRelease;
+        {
+            std::lock_guard<std::mutex> lock(ctx->refs_mutex);
+            toRelease.swap(ctx->active_input_sources);
+        }
+        for (auto& kv : toRelease) {
             if (kv.second) {
                 obs_source_dec_showing(kv.second);
                 obs_source_dec_active(kv.second);
                 obs_source_release(kv.second);
             }
         }
-        ctx->active_input_sources.clear();
     }
 
     void SyncContextInputRefs(CanvasSourceContext* ctx) {
         if (!ctx) return;
+        if (t_syncingContexts.count(ctx) > 0) return;
+        ScopedSyncContextGuard syncGuard(ctx);
+
         if (!ctx->is_showing && !ctx->is_active) {
             ReleaseContextInputRefs(ctx);
             return;
@@ -247,31 +526,67 @@ technique Draw
         std::unordered_set<std::string> visitedCanvases;
         CollectDesiredInputSourceNames(ctx->canvas_id, desiredNames, visitedCanvases);
 
-        std::lock_guard<std::mutex> lock(ctx->refs_mutex);
-
-        // 1. Release sources no longer present
-        for (auto it = ctx->active_input_sources.begin(); it != ctx->active_input_sources.end(); ) {
-            if (desiredNames.find(it->first) == desiredNames.end()) {
-                if (it->second) {
-                    obs_source_dec_showing(it->second);
-                    obs_source_dec_active(it->second);
-                    obs_source_release(it->second);
+        std::vector<obs_source_t*> toRelease;
+        std::vector<std::string> missingNames;
+        {
+            std::lock_guard<std::mutex> lock(ctx->refs_mutex);
+            for (auto it = ctx->active_input_sources.begin(); it != ctx->active_input_sources.end(); ) {
+                if (desiredNames.find(it->first) == desiredNames.end()) {
+                    if (it->second) {
+                        toRelease.push_back(it->second);
+                    }
+                    it = ctx->active_input_sources.erase(it);
+                } else {
+                    ++it;
                 }
-                it = ctx->active_input_sources.erase(it);
-            } else {
-                ++it;
+            }
+            for (const auto& name : desiredNames) {
+                if (ctx->active_input_sources.find(name) == ctx->active_input_sources.end()) {
+                    missingNames.push_back(name);
+                }
             }
         }
 
-        // 2. Acquire and activate newly added sources
-        for (const auto& name : desiredNames) {
-            if (ctx->active_input_sources.find(name) == ctx->active_input_sources.end()) {
-                obs_source_t* s = obs_get_source_by_name(name.c_str());
-                if (s) {
-                    obs_source_inc_showing(s);
-                    obs_source_inc_active(s);
-                    ctx->active_input_sources[name] = s;
+        for (obs_source_t* src : toRelease) {
+            obs_source_dec_showing(src);
+            obs_source_dec_active(src);
+            obs_source_release(src);
+        }
+
+        std::vector<std::pair<std::string, obs_source_t*>> newlyAcquired;
+        std::unordered_set<std::string> selfBlocked = {ctx->canvas_id};
+        for (const auto& name : missingNames) {
+            obs_source_t* s = obs_get_source_by_name(name.c_str());
+            if (!s) continue;
+
+            std::unordered_set<obs_source_t*> visitedSrcs;
+            std::unordered_set<std::string> visitedCvs;
+            if (DoesObsSourceContainBlockedCanvas(s, selfBlocked, visitedSrcs, visitedCvs, false)) {
+                obs_source_release(s);
+                continue;
+            }
+
+            obs_source_inc_showing(s);
+            obs_source_inc_active(s);
+            newlyAcquired.emplace_back(name, s);
+        }
+
+        if (!newlyAcquired.empty()) {
+            std::vector<obs_source_t*> dupRelease;
+            {
+                std::lock_guard<std::mutex> lock(ctx->refs_mutex);
+                for (auto& kv : newlyAcquired) {
+                    if (ctx->active_input_sources.find(kv.first) == ctx->active_input_sources.end()) {
+                        ctx->active_input_sources[kv.first] = kv.second;
+                    } else {
+                        dupRelease.push_back(kv.second);
+                    }
                 }
+            }
+            for (obs_source_t* src : dupRelease) {
+                obs_source_dec_showing(src);
+                obs_source_dec_active(src);
+                obs_source_release(src);
             }
         }
     }
@@ -280,12 +595,54 @@ technique Draw
         return "Aeria Virtual Canvas";
     }
 
+    std::string ResolveCanvasIdSetting(const char* cid) {
+        if (cid && std::strlen(cid) > 0) {
+            return std::string(cid);
+        }
+        const auto& cfg = DisplayModel::Instance().GetConfig();
+        if (!cfg.active_canvas_id.empty()) {
+            return cfg.active_canvas_id;
+        }
+        if (!cfg.canvases.empty()) {
+            return cfg.canvases[0].id;
+        }
+        return "canvas_main";
+    }
+
     void* CanvasSourceCreate(obs_data_t* settings, obs_source_t* source) {
         auto* ctx = new CanvasSourceContext();
         ctx->source = source;
-        const char* cid = obs_data_get_string(settings, "canvas_id");
-        ctx->canvas_id = cid ? cid : "canvas_main";
+        ctx->canvas_id = ResolveCanvasIdSetting(settings ? obs_data_get_string(settings, "canvas_id") : nullptr);
+        {
+            std::lock_guard<std::mutex> lock(s_sourceMapMutex);
+            s_sourceToCanvasId[source] = ctx->canvas_id;
+        }
         return ctx;
+    }
+
+    void CanvasSourceUpdate(void* data, obs_data_t* settings) {
+        auto* ctx = static_cast<CanvasSourceContext*>(data);
+        if (!ctx) return;
+        std::string nextId = ResolveCanvasIdSetting(settings ? obs_data_get_string(settings, "canvas_id") : nullptr);
+        if (ctx->canvas_id != nextId) {
+            ctx->canvas_id = nextId;
+            {
+                std::lock_guard<std::mutex> lock(s_sourceMapMutex);
+                s_sourceToCanvasId[ctx->source] = ctx->canvas_id;
+            }
+            SyncContextInputRefs(ctx);
+        }
+    }
+
+    obs_properties_t* CanvasSourceGetProperties(void*) {
+        obs_properties_t* props = obs_properties_create();
+        obs_property_t* list = obs_properties_add_list(
+            props, "canvas_id", "Virtual Canvas", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
+        const auto& cfg = DisplayModel::Instance().GetConfig();
+        for (const auto& c : cfg.canvases) {
+            obs_property_list_add_string(list, c.name.c_str(), c.id.c_str());
+        }
+        return props;
     }
 
     void CanvasSourceDestroy(void* data) {
@@ -300,6 +657,7 @@ technique Draw
             }
             {
                 std::lock_guard<std::mutex> lock(s_sourceMapMutex);
+                s_sourceToCanvasId.erase(ctx->source);
                 auto it = s_canvasSourceMap.find(ctx->canvas_id);
                 if (it != s_canvasSourceMap.end() && it->second == ctx->source) {
                     s_canvasSourceMap.erase(it);
@@ -367,6 +725,17 @@ technique Draw
         return 1080;
     }
 
+    obs_source_t* AcquireCanvasSourceRef(const std::string& canvasId, const std::string& canvasName) {
+        obs_source_t* raw = CanvasSourceObs::GetOrCreateSourceForCanvas(canvasId, canvasName);
+        if (!raw) return nullptr;
+        std::lock_guard<std::mutex> lock(s_sourceMapMutex);
+        auto it = s_canvasSourceMap.find(canvasId);
+        if (it != s_canvasSourceMap.end() && it->second) {
+            return obs_source_get_ref(it->second);
+        }
+        return nullptr;
+    }
+
     void RenderInputSourceLayer(const CanvasSource& src, const std::string& ownerCanvasId) {
         if (!src.visible) return;
 
@@ -379,24 +748,22 @@ technique Draw
             if (!targetSource) {
                 targetSource = obs_frontend_get_current_scene();
             }
-            shouldRelease = true;
+            shouldRelease = (targetSource != nullptr);
             break;
         case SourceType::Scene:
         case SourceType::ObsSource:
             if (!src.target_name.empty()) {
                 targetSource = obs_get_source_by_name(src.target_name.c_str());
-                shouldRelease = true;
+                shouldRelease = (targetSource != nullptr);
             }
             break;
         case SourceType::Canvas:
-            if (!src.target_name.empty() && src.target_name != ownerCanvasId && s_renderDepth < 4) {
+            if (!src.target_name.empty() && src.target_name != ownerCanvasId &&
+                t_activeCanvasIds.count(src.target_name) == 0 && s_renderDepth < kMaxRenderDepth) {
                 VirtualCanvas subCanvas;
                 if (DisplayModel::Instance().GetCanvasSnapshot(src.target_name, subCanvas)) {
-                    obs_source_t* canvasSrc = CanvasSourceObs::GetOrCreateSourceForCanvas(subCanvas.id, subCanvas.name);
-                    if (canvasSrc) {
-                        targetSource = obs_source_get_ref(canvasSrc);
-                        shouldRelease = true;
-                    }
+                    targetSource = AcquireCanvasSourceRef(subCanvas.id, subCanvas.name);
+                    shouldRelease = (targetSource != nullptr);
                 }
             }
             break;
@@ -405,6 +772,28 @@ technique Draw
         }
 
         if (!targetSource) return;
+
+        auto releaseTarget = [&]() {
+            if (shouldRelease && targetSource) {
+                obs_source_release(targetSource);
+                targetSource = nullptr;
+            }
+        };
+
+        std::unordered_set<obs_source_t*> visitedSrcs;
+        std::unordered_set<std::string> visitedCvs;
+        if (t_activeRenderSources.count(targetSource) > 0 ||
+            DoesObsSourceContainBlockedCanvas(targetSource, t_activeCanvasIds, visitedSrcs, visitedCvs, true)) {
+            LogCycleOnce(ownerCanvasId, obs_source_get_name(targetSource));
+            releaseTarget();
+            return;
+        }
+
+        ScopedSourceGuard renderGuard(targetSource);
+        if (!renderGuard.inserted) {
+            releaseTarget();
+            return;
+        }
 
         uint32_t srcW = obs_source_get_width(targetSource);
         uint32_t srcH = obs_source_get_height(targetSource);
@@ -430,24 +819,27 @@ technique Draw
             uint32_t cropTexH = std::max(1u, static_cast<uint32_t>(std::round(croppedH)));
 
             if (hasCrop) {
-                int depthIdx = std::clamp(s_renderDepth, 0, 3);
+                int depthIdx = std::clamp(s_renderDepth, 0, kMaxRenderDepth - 1);
                 if (!s_cropTexRender[depthIdx]) {
                     s_cropTexRender[depthIdx] = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
                 }
                 gs_texrender_t* cropTR = s_cropTexRender[depthIdx];
-                if (cropTR) {
-                    gs_texrender_reset(cropTR);
-                    if (gs_texrender_begin(cropTR, cropTexW, cropTexH)) {
-                        vec4 zero;
-                        vec4_set(&zero, 0.0f, 0.0f, 0.0f, 0.0f);
-                        gs_clear(GS_CLEAR_COLOR, &zero, 0.0f, 0);
-                        gs_ortho(cropL, cropL + croppedW, cropT, cropT + croppedH, -100.0f, 100.0f);
-                        gs_blend_state_push();
-                        gs_reset_blend_state();
-                        obs_source_video_render(targetSource);
-                        gs_blend_state_pop();
-                        gs_texrender_end(cropTR);
-                        croppedTex = gs_texrender_get_texture(cropTR);
+                if (cropTR && t_activeTexRenders.count(cropTR) == 0) {
+                    ScopedTexRenderGuard trGuard(cropTR);
+                    if (trGuard.inserted) {
+                        gs_texrender_reset(cropTR);
+                        if (gs_texrender_begin(cropTR, cropTexW, cropTexH)) {
+                            vec4 zero;
+                            vec4_set(&zero, 0.0f, 0.0f, 0.0f, 0.0f);
+                            gs_clear(GS_CLEAR_COLOR, &zero, 0.0f, 0);
+                            gs_ortho(cropL, cropL + croppedW, cropT, cropT + croppedH, -100.0f, 100.0f);
+                            gs_blend_state_push();
+                            gs_reset_blend_state();
+                            obs_source_video_render(targetSource);
+                            gs_blend_state_pop();
+                            gs_texrender_end(cropTR);
+                            croppedTex = gs_texrender_get_texture(cropTR);
+                        }
                     }
                 }
             }
@@ -490,45 +882,51 @@ technique Draw
             gs_matrix_pop();
         }
 
-        if (shouldRelease) {
-            obs_source_release(targetSource);
-        }
+        releaseTarget();
     }
 
     void RenderCanvasWithTexRender(VirtualCanvas& canvas, uint32_t width, uint32_t height, gs_texrender_t* texrender) {
         if (width == 0 || height == 0 || !texrender) return;
-        if (s_renderDepth >= 4) return;
+        if (t_activeCanvasIds.count(canvas.id) > 0 || t_activeTexRenders.count(texrender) > 0) return;
+        if (s_renderDepth >= kMaxRenderDepth) return;
 
-        ++s_renderDepth;
+        ScopedRenderDepth depthGuard(kMaxRenderDepth);
+        if (!depthGuard.entered) return;
+        ScopedCanvasGuard canvasGuard(canvas.id);
+        if (!canvasGuard.inserted) return;
+
         LoadShaders();
 
         // 1. Offscreen Render Target for Input Composition
         // CRITICAL: Must reset rendered flag every frame so gs_texrender_begin renders live video!
-        gs_texrender_reset(texrender);
+        gs_texture_t* inputTex = nullptr;
+        {
+            ScopedTexRenderGuard trGuard(texrender);
+            if (!trGuard.inserted) return;
+            gs_texrender_reset(texrender);
+            if (gs_texrender_begin(texrender, width, height)) {
+                vec4 clearColor;
+                vec4_set(&clearColor, 0.0f, 0.0f, 0.0f, 0.0f);
+                gs_clear(GS_CLEAR_COLOR, &clearColor, 0.0f, 0);
 
-        if (gs_texrender_begin(texrender, width, height)) {
-            vec4 clearColor;
-            vec4_set(&clearColor, 0.0f, 0.0f, 0.0f, 0.0f);
-            gs_clear(GS_CLEAR_COLOR, &clearColor, 0.0f, 0);
+                gs_ortho(0.0f, static_cast<float>(width), 0.0f, static_cast<float>(height), -100.0f, 100.0f);
 
-            gs_ortho(0.0f, static_cast<float>(width), 0.0f, static_cast<float>(height), -100.0f, 100.0f);
+                gs_blend_state_push();
+                gs_reset_blend_state();
 
-            gs_blend_state_push();
-            gs_reset_blend_state();
+                // Render Lower Zone (Input Sources) from bottom to top
+                auto inputSources = canvas.GetInputSources();
+                for (auto* src : inputSources) {
+                    if (src) RenderInputSourceLayer(*src, canvas.id);
+                }
 
-            // Render Lower Zone (Input Sources) from bottom to top
-            auto inputSources = canvas.GetInputSources();
-            for (auto* src : inputSources) {
-                if (src) RenderInputSourceLayer(*src, canvas.id);
+                gs_blend_state_pop();
+                gs_texrender_end(texrender);
+                inputTex = gs_texrender_get_texture(texrender);
             }
-
-            gs_blend_state_pop();
-            gs_texrender_end(texrender);
         }
 
-        gs_texture_t* inputTex = gs_texrender_get_texture(texrender);
         if (!inputTex) {
-            --s_renderDepth;
             return;
         }
 
@@ -551,7 +949,6 @@ technique Draw
                 }
             }
             gs_blend_state_pop();
-            --s_renderDepth;
             return;
         }
 
@@ -712,17 +1109,24 @@ technique Draw
         }
 
         gs_blend_state_pop();
-        --s_renderDepth;
     }
 
     void CanvasSourceVideoRender(void* data, gs_effect_t*) {
         auto* ctx = static_cast<CanvasSourceContext*>(data);
-        if (!ctx) return;
+        if (!ctx || !ctx->source) return;
+        if (t_activeCanvasIds.count(ctx->canvas_id) > 0 ||
+            t_activeRenderSources.count(ctx->source) > 0 ||
+            s_renderDepth >= kMaxRenderDepth) {
+            return;
+        }
 
         VirtualCanvas canvas;
         if (!DisplayModel::Instance().GetCanvasSnapshot(ctx->canvas_id, canvas)) {
             return;
         }
+
+        ScopedSourceGuard renderGuard(ctx->source);
+        if (!renderGuard.inserted) return;
 
         if (!ctx->input_texrender) {
             ctx->input_texrender = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
@@ -740,6 +1144,8 @@ void CanvasSourceObs::RegisterSource() {
     s_canvasSourceInfo.get_name = CanvasSourceGetName;
     s_canvasSourceInfo.create = CanvasSourceCreate;
     s_canvasSourceInfo.destroy = CanvasSourceDestroy;
+    s_canvasSourceInfo.update = CanvasSourceUpdate;
+    s_canvasSourceInfo.get_properties = CanvasSourceGetProperties;
     s_canvasSourceInfo.get_width = CanvasSourceGetWidth;
     s_canvasSourceInfo.get_height = CanvasSourceGetHeight;
     s_canvasSourceInfo.video_tick = CanvasSourceVideoTick;
@@ -762,6 +1168,11 @@ void CanvasSourceObs::Shutdown() {
             }
         }
         s_canvasSourceMap.clear();
+        s_sourceToCanvasId.clear();
+    }
+    {
+        std::lock_guard<std::mutex> lock(s_cycleLogMutex);
+        s_loggedCycles.clear();
     }
 
     for (auto* src : toRemove) {
@@ -770,7 +1181,7 @@ void CanvasSourceObs::Shutdown() {
     }
 
     obs_enter_graphics();
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < kMaxRenderDepth; ++i) {
         if (s_cropTexRender[i]) {
             gs_texrender_destroy(s_cropTexRender[i]);
             s_cropTexRender[i] = nullptr;
@@ -816,8 +1227,23 @@ obs_source_t* CanvasSourceObs::GetOrCreateSourceForCanvas(const std::string& can
     obs_data_release(settings);
 
     if (src) {
-        std::lock_guard<std::mutex> lock(s_sourceMapMutex);
-        s_canvasSourceMap[canvasId] = src;
+        obs_source_t* redundant = nullptr;
+        obs_source_t* activeSrc = src;
+        {
+            std::lock_guard<std::mutex> lock(s_sourceMapMutex);
+            auto it = s_canvasSourceMap.find(canvasId);
+            if (it == s_canvasSourceMap.end() || !it->second) {
+                s_canvasSourceMap[canvasId] = src;
+            } else {
+                activeSrc = it->second;
+                redundant = src;
+            }
+        }
+        if (redundant) {
+            obs_source_remove(redundant);
+            obs_source_release(redundant);
+        }
+        return activeSrc;
     }
     return src;
 }
@@ -839,6 +1265,7 @@ void CanvasSourceObs::DestroySourceForCanvas(const std::string& canvasId) {
 }
 
 void CanvasSourceObs::RenderCanvas(const std::string& canvasId, uint32_t width, uint32_t height) {
+    if (t_activeCanvasIds.count(canvasId) > 0) return;
     VirtualCanvas canvas;
     if (!DisplayModel::Instance().GetCanvasSnapshot(canvasId, canvas)) {
         return;
@@ -851,12 +1278,16 @@ void CanvasSourceObs::RenderCanvas(const std::string& canvasId, uint32_t width, 
 }
 
 void CanvasSourceObs::RenderCanvasInputPreview(const std::string& canvasId) {
+    if (t_activeCanvasIds.count(canvasId) > 0 || s_renderDepth >= kMaxRenderDepth) return;
     VirtualCanvas canvas;
     if (!DisplayModel::Instance().GetCanvasSnapshot(canvasId, canvas)) {
         return;
     }
-    if (s_renderDepth >= 4) return;
-    ++s_renderDepth;
+
+    ScopedRenderDepth depthGuard(kMaxRenderDepth);
+    if (!depthGuard.entered) return;
+    ScopedCanvasGuard canvasGuard(canvas.id);
+    if (!canvasGuard.inserted) return;
 
     gs_blend_state_push();
     gs_reset_blend_state();
@@ -869,10 +1300,10 @@ void CanvasSourceObs::RenderCanvasInputPreview(const std::string& canvasId) {
     }
 
     gs_blend_state_pop();
-    --s_renderDepth;
 }
 
 void CanvasSourceObs::RenderCanvasOutputPreview(const std::string& canvasId, uint32_t width, uint32_t height) {
+    if (t_activeCanvasIds.count(canvasId) > 0) return;
     VirtualCanvas canvas;
     if (!DisplayModel::Instance().GetCanvasSnapshot(canvasId, canvas)) {
         return;

@@ -406,19 +406,19 @@ std::string DisplayModel::AddSource(const std::string& canvasId, SourceType type
         } else {
             switch (type) {
             case SourceType::Frame:
-                cs.name = "FRAME " + std::to_string(canvas->GetFrames().size() + 1);
+                cs.name = "Frame " + std::to_string(canvas->GetFrames().size() + 1);
                 break;
             case SourceType::ProgramOut:
-                cs.name = "PROGRAM OUT";
+                cs.name = "Program Out";
                 break;
             case SourceType::Scene:
-                cs.name = targetName.empty() ? "SCENE" : targetName;
+                cs.name = targetName.empty() ? "Scene" : targetName;
                 break;
             case SourceType::Canvas:
-                cs.name = targetName.empty() ? "CANVAS" : targetName;
+                cs.name = targetName.empty() ? "Canvas" : targetName;
                 break;
             case SourceType::ObsSource:
-                cs.name = targetName.empty() ? "SOURCE" : targetName;
+                cs.name = targetName.empty() ? "Source" : targetName;
                 break;
             }
         }

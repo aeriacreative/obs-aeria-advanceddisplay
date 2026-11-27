@@ -39,28 +39,29 @@ void CanvasListWidget::SetupUI() {
 
     // Bottom Action Bar (+, trash, up, down)
     auto* bottomBar = new QWidget(this);
+    bottomBar->setFixedHeight(28);
     auto* bottomLayout = new QHBoxLayout(bottomBar);
-    bottomLayout->setContentsMargins(0, 0, 0, 0);
+    bottomLayout->setContentsMargins(0, 1, 0, 1);
     bottomLayout->setSpacing(4);
 
-    btnAdd_ = new MiniIconButton(MiniIconButton::IconType::Add, this);
+    btnAdd_ = new MiniIconButton(MiniIconButton::IconType::Add, bottomBar);
     btnAdd_->setToolTip("Add Virtual Canvas");
-    connect(btnAdd_, &QPushButton::clicked, this, &CanvasListWidget::OnAddCanvas);
+    connect(btnAdd_, &QAbstractButton::clicked, this, &CanvasListWidget::OnAddCanvas);
     bottomLayout->addWidget(btnAdd_);
 
-    btnDelete_ = new MiniIconButton(MiniIconButton::IconType::Delete, this);
+    btnDelete_ = new MiniIconButton(MiniIconButton::IconType::Delete, bottomBar);
     btnDelete_->setToolTip("Delete Selected Canvas");
-    connect(btnDelete_, &QPushButton::clicked, this, &CanvasListWidget::OnDeleteCanvas);
+    connect(btnDelete_, &QAbstractButton::clicked, this, &CanvasListWidget::OnDeleteCanvas);
     bottomLayout->addWidget(btnDelete_);
 
-    btnUp_ = new MiniIconButton(MiniIconButton::IconType::Up, this);
+    btnUp_ = new MiniIconButton(MiniIconButton::IconType::Up, bottomBar);
     btnUp_->setToolTip("Move Canvas Up");
-    connect(btnUp_, &QPushButton::clicked, this, &CanvasListWidget::OnMoveUp);
+    connect(btnUp_, &QAbstractButton::clicked, this, &CanvasListWidget::OnMoveUp);
     bottomLayout->addWidget(btnUp_);
 
-    btnDown_ = new MiniIconButton(MiniIconButton::IconType::Down, this);
+    btnDown_ = new MiniIconButton(MiniIconButton::IconType::Down, bottomBar);
     btnDown_->setToolTip("Move Canvas Down");
-    connect(btnDown_, &QPushButton::clicked, this, &CanvasListWidget::OnMoveDown);
+    connect(btnDown_, &QAbstractButton::clicked, this, &CanvasListWidget::OnMoveDown);
     bottomLayout->addWidget(btnDown_);
 
     bottomLayout->addStretch(1);
@@ -78,6 +79,7 @@ void CanvasListWidget::RefreshList() {
         const auto& c = config.canvases[i];
         auto* item = new QListWidgetItem(QString::fromStdString(c.name), listWidget_);
         item->setData(Qt::UserRole, QString::fromStdString(c.id));
+        item->setSizeHint(QSize(0, 26));
         if (c.id == config.active_canvas_id) {
             selectRow = static_cast<int>(i);
         }

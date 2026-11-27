@@ -4,6 +4,7 @@
 #include <QLabel>
 #include <QDoubleSpinBox>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QStackedWidget>
 #include <QComboBox>
 #include "style-constants.hpp"
@@ -33,6 +34,7 @@ private:
 
     QLabel* titleLabel_ = nullptr;
     QLabel* subTitleLabel_ = nullptr;
+    QScrollArea* scrollArea_ = nullptr;
     QStackedWidget* stackWidget_ = nullptr;
 
     // Input Page Controls

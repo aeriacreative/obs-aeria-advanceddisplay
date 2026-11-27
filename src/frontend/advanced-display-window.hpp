@@ -64,9 +64,9 @@ private:
     InteractiveViewport* viewport_ = nullptr;
 
     // Bottom Toolbar
-    QPushButton* btnZoomOut_ = nullptr;
+    MiniIconButton* btnZoomOut_ = nullptr;
     QLabel* lblZoom_ = nullptr;
-    QPushButton* btnZoomIn_ = nullptr;
+    MiniIconButton* btnZoomIn_ = nullptr;
     QComboBox* comboScalePreset_ = nullptr;
     MiniIconButton* btnSnap_ = nullptr;
     MiniIconButton* btnHand_ = nullptr;
