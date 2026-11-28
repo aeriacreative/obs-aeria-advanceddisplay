@@ -11,7 +11,7 @@ if (-not (Test-Path $ObsPortableDir)) {
     if ($DetectedObs) { $ObsPortableDir = $DetectedObs.FullName }
 }
 $DistDir = Join-Path $PluginDir "dist"
-$Version = "0.1.8"
+$Version = "0.1.9"
 
 # Locate CMake
 $CMakeExe = "cmake"

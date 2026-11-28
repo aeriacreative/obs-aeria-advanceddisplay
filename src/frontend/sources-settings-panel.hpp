@@ -7,7 +7,6 @@
 #include <QPushButton>
 #include <QScrollArea>
 #include <QStackedWidget>
-#include <QComboBox>
 #include "style-constants.hpp"
 
 namespace AeriaDisplay {
@@ -25,8 +24,7 @@ private slots:
     void OnInputValuesChanged();
     void OnOutputCornerChanged();
     void OnOutputTransformChanged();
-    void OnSubdivisionChanged(int index);
-    void OnCustomSubdivChanged();
+    void OnSubdivChanged();
     void OnResetPerspective();
 
 private:
@@ -57,8 +55,6 @@ private:
     QWidget* outputPage_ = nullptr;
     QPushButton* btnModeEditPoint_ = nullptr;
     QPushButton* btnModeTransform_ = nullptr;
-    QComboBox* comboSubdivision_ = nullptr;
-    QWidget* customSubdivBox_ = nullptr;   // shown only for Custom
     QSpinBox* spinSubdivX_ = nullptr;      // columns
     QSpinBox* spinSubdivY_ = nullptr;      // rows
     QPushButton* btnResetWarp_ = nullptr;

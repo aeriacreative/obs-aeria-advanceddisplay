@@ -965,7 +965,26 @@ void InteractiveViewport::RenderOnGraphicsThread(uint32_t cx, uint32_t cy) {
     // 2. Render GPU Video Composition via OBS Graphics Pipeline (no CPU readback)
     if (!canvas.sources.empty()) {
         if (st.activeTab == CanvasViewTab::Input) {
+            // Clip rendering to canvas bounds so sources don't bleed outside the canvas area
+            int scissorX = static_cast<int>(std::floor(st.panX * st.dpr));
+            int scissorY = static_cast<int>(std::floor(st.panY * st.dpr));
+            int scissorW = static_cast<int>(std::ceil(cw * st.zoom * st.dpr));
+            int scissorH = static_cast<int>(std::ceil(ch * st.zoom * st.dpr));
+            // Clamp scissor to viewport bounds
+            int vpLeft   = std::max(0, scissorX);
+            int vpTop    = std::max(0, scissorY);
+            int vpRight  = std::min(static_cast<int>(cx), scissorX + scissorW);
+            int vpBottom = std::min(static_cast<int>(cy), scissorY + scissorH);
+            if (vpRight > vpLeft && vpBottom > vpTop) {
+                gs_rect scissor;
+                scissor.x = vpLeft;
+                scissor.y = vpTop;
+                scissor.cx = static_cast<uint32_t>(vpRight - vpLeft);
+                scissor.cy = static_cast<uint32_t>(vpBottom - vpTop);
+                gs_set_scissor_rect(&scissor);
+            }
             CanvasSourceObs::RenderCanvasInputPreview(canvas.id);
+            gs_set_scissor_rect(nullptr); // clear scissor
         } else {
             CanvasSourceObs::RenderCanvasOutputPreview(canvas.id, canvas.width, canvas.height);
         }

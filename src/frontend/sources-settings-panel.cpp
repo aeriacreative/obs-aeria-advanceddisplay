@@ -19,6 +19,7 @@ SourcesSettingsPanel::SourcesSettingsPanel(QWidget* parent) : QWidget(parent) {
 }
 
 void SourcesSettingsPanel::SetupUI() {
+    setMinimumWidth(195); // prevent spinboxes/arrows from being clipped when panel is narrow
     auto* mainLayout = new QVBoxLayout(this);
     mainLayout->setContentsMargins(6, 4, 6, 6);
     mainLayout->setSpacing(6);
@@ -53,7 +54,7 @@ static QDoubleSpinBox* CreateCoordSpinBox(QWidget* parent, double minVal = -1000
     sp->setDecimals(2);
     sp->setSingleStep(1.0);
     sp->setFixedHeight(24);
-    sp->setMinimumWidth(72);
+    sp->setMinimumWidth(85);
     sp->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     return sp;
 }
@@ -148,58 +149,41 @@ void SourcesSettingsPanel::SetupOutputPage() {
     modeLayout->addWidget(btnModeTransform_);
     layout->addWidget(modeBox);
 
-    // Subdivision Grid Selector
+    // Subdivision X/Y — direct spinboxes (no dropdown)
     auto* subGridBox = new QWidget(outputPage_);
-    auto* subGridLayout = new QHBoxLayout(subGridBox);
+    auto* subGridLayout = new QGridLayout(subGridBox);
     subGridLayout->setContentsMargins(0, 0, 0, 0);
-    subGridLayout->setSpacing(6);
-    auto* lblSub = new QLabel("Subdivision:", subGridBox);
-    subGridLayout->addWidget(lblSub);
+    subGridLayout->setHorizontalSpacing(6);
+    subGridLayout->setVerticalSpacing(4);
+    subGridLayout->setColumnStretch(1, 1);
 
-    comboSubdivision_ = new QComboBox(subGridBox);
-    comboSubdivision_->setFixedHeight(24);
-    comboSubdivision_->addItem("1x1 (4 corners)",   QVariant::fromValue<int>(0x0101)); // X=1,Y=1
-    comboSubdivision_->addItem("2x2 (9 points)",    QVariant::fromValue<int>(0x0202)); // X=2,Y=2
-    comboSubdivision_->addItem("3x3 (16 points)",   QVariant::fromValue<int>(0x0303)); // X=3,Y=3
-    comboSubdivision_->addItem("4x4 (25 points)",   QVariant::fromValue<int>(0x0404)); // X=4,Y=4
-    comboSubdivision_->addItem("Custom...",          QVariant::fromValue<int>(0x0000)); // sentinel
-    connect(comboSubdivision_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &SourcesSettingsPanel::OnSubdivisionChanged);
-    subGridLayout->addWidget(comboSubdivision_, 1);
-    layout->addWidget(subGridBox);
-
-    // Custom X/Y spinboxes — hidden by default
-    customSubdivBox_ = new QWidget(outputPage_);
-    auto* customLayout = new QGridLayout(customSubdivBox_);
-    customLayout->setContentsMargins(0, 0, 0, 0);
-    customLayout->setHorizontalSpacing(6);
-    customLayout->setVerticalSpacing(4);
-    customLayout->setColumnStretch(1, 1);
-
-    auto* lblX = new QLabel("X (cols):", customSubdivBox_);
-    lblX->setMinimumWidth(68);
-    spinSubdivX_ = new QSpinBox(customSubdivBox_);
+    auto* lblSubX = new QLabel("Sub X:", subGridBox);
+    lblSubX->setMinimumWidth(68);
+    spinSubdivX_ = new QSpinBox(subGridBox);
     spinSubdivX_->setRange(1, 32);
     spinSubdivX_->setValue(1);
     spinSubdivX_->setFixedHeight(24);
+    spinSubdivX_->setMinimumWidth(80);
     spinSubdivX_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    connect(spinSubdivX_, QOverload<int>::of(&QSpinBox::valueChanged), this, &SourcesSettingsPanel::OnCustomSubdivChanged);
-    customLayout->addWidget(lblX, 0, 0);
-    customLayout->addWidget(spinSubdivX_, 0, 1);
+    spinSubdivX_->setToolTip("Subdivision columns (horizontal)");
+    connect(spinSubdivX_, QOverload<int>::of(&QSpinBox::valueChanged), this, &SourcesSettingsPanel::OnSubdivChanged);
+    subGridLayout->addWidget(lblSubX, 0, 0);
+    subGridLayout->addWidget(spinSubdivX_, 0, 1);
 
-    auto* lblY = new QLabel("Y (rows):", customSubdivBox_);
-    lblY->setMinimumWidth(68);
-    spinSubdivY_ = new QSpinBox(customSubdivBox_);
+    auto* lblSubY = new QLabel("Sub Y:", subGridBox);
+    lblSubY->setMinimumWidth(68);
+    spinSubdivY_ = new QSpinBox(subGridBox);
     spinSubdivY_->setRange(1, 32);
     spinSubdivY_->setValue(1);
     spinSubdivY_->setFixedHeight(24);
+    spinSubdivY_->setMinimumWidth(80);
     spinSubdivY_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    connect(spinSubdivY_, QOverload<int>::of(&QSpinBox::valueChanged), this, &SourcesSettingsPanel::OnCustomSubdivChanged);
-    customLayout->addWidget(lblY, 1, 0);
-    customLayout->addWidget(spinSubdivY_, 1, 1);
+    spinSubdivY_->setToolTip("Subdivision rows (vertical)");
+    connect(spinSubdivY_, QOverload<int>::of(&QSpinBox::valueChanged), this, &SourcesSettingsPanel::OnSubdivChanged);
+    subGridLayout->addWidget(lblSubY, 1, 0);
+    subGridLayout->addWidget(spinSubdivY_, 1, 1);
 
-    customSubdivBox_->setVisible(false);
-    layout->addWidget(customSubdivBox_);
-
+    layout->addWidget(subGridBox);
     // 4 Corner Pins
     auto* cornersBox = new QWidget(outputPage_);
     auto* cornersGrid = new QGridLayout(cornersBox);
@@ -320,19 +304,8 @@ void SourcesSettingsPanel::RefreshPanel() {
     btnModeEditPoint_->setChecked(mode == OutputEditMode::EditPoint);
     btnModeTransform_->setChecked(mode == OutputEditMode::Transform);
 
-    // Determine preset vs Custom for subdivisionX/Y
-    {
-        int sx = src->output.subdivisionX;
-        int sy = src->output.subdivisionY;
-        bool isCustom = (sx != sy) || sx < 1 || sx > 4;
-        int packed = isCustom ? 0x0000 : ((sx << 8) | sy);
-        int idx = comboSubdivision_->findData(packed);
-        if (idx < 0) { idx = comboSubdivision_->findData(0x0000); isCustom = true; }
-        comboSubdivision_->setCurrentIndex(idx >= 0 ? idx : 0);
-        customSubdivBox_->setVisible(isCustom);
-        spinSubdivX_->setValue(sx > 0 ? sx : 1);
-        spinSubdivY_->setValue(sy > 0 ? sy : 1);
-    }
+    spinSubdivX_->setValue(src->output.subdivisionX > 0 ? src->output.subdivisionX : 1);
+    spinSubdivY_->setValue(src->output.subdivisionY > 0 ? src->output.subdivisionY : 1);
 
     spinTL_X_->setValue(src->output.corners[0].x);
     spinTL_Y_->setValue(src->output.corners[0].y);
@@ -446,32 +419,7 @@ void SourcesSettingsPanel::OnOutputTransformChanged() {
     DisplayModel::Instance().UpdateSourceOutput(canvas->id, src->id, out);
 }
 
-void SourcesSettingsPanel::OnSubdivisionChanged(int index) {
-    if (updating_) return;
-    auto* src = DisplayModel::Instance().GetSelectedSource();
-    auto* canvas = DisplayModel::Instance().GetActiveCanvas();
-    if (!src || !canvas || src->locked) return;
-
-    int packed = comboSubdivision_->itemData(index).toInt();
-    bool isCustom = (packed == 0x0000);
-    customSubdivBox_->setVisible(isCustom);
-
-    if (!isCustom) {
-        int sx = (packed >> 8) & 0xFF;
-        int sy = packed & 0xFF;
-        updating_ = true;
-        spinSubdivX_->setValue(sx);
-        spinSubdivY_->setValue(sy);
-        updating_ = false;
-        src->output.subdivisionX = sx;
-        src->output.subdivisionY = sy;
-        src->output.subdivision  = sx; // legacy
-        src->output.RebuildGridPoints();
-        DisplayModel::Instance().UpdateSourceOutput(canvas->id, src->id, src->output);
-    }
-}
-
-void SourcesSettingsPanel::OnCustomSubdivChanged() {
+void SourcesSettingsPanel::OnSubdivChanged() {
     if (updating_) return;
     auto* src = DisplayModel::Instance().GetSelectedSource();
     auto* canvas = DisplayModel::Instance().GetActiveCanvas();
@@ -481,11 +429,10 @@ void SourcesSettingsPanel::OnCustomSubdivChanged() {
     int sy = spinSubdivY_->value();
     src->output.subdivisionX = sx;
     src->output.subdivisionY = sy;
-    src->output.subdivision  = sx; // legacy
+    src->output.subdivision  = sx; // legacy compat
     src->output.RebuildGridPoints();
     DisplayModel::Instance().UpdateSourceOutput(canvas->id, src->id, src->output);
 }
-
 void SourcesSettingsPanel::OnResetPerspective() {
     auto* src = DisplayModel::Instance().GetSelectedSource();
     auto* canvas = DisplayModel::Instance().GetActiveCanvas();
