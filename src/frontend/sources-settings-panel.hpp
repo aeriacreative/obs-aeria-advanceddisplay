@@ -26,6 +26,7 @@ private slots:
     void OnOutputTransformChanged();
     void OnSubdivChanged();
     void OnResetPerspective();
+    void OnOutputFlipChanged();
 
 private:
     void SetupUI();
@@ -41,15 +42,8 @@ private:
     QWidget* inputPage_ = nullptr;
     QDoubleSpinBox* spinInX_ = nullptr;
     QDoubleSpinBox* spinInY_ = nullptr;
-    QDoubleSpinBox* spinInLeft_ = nullptr;
-    QDoubleSpinBox* spinInTop_ = nullptr;
-    QDoubleSpinBox* spinInRight_ = nullptr;
-    QDoubleSpinBox* spinInBottom_ = nullptr;
     QDoubleSpinBox* spinInWidth_ = nullptr;
     QDoubleSpinBox* spinInHeight_ = nullptr;
-    QDoubleSpinBox* spinInRotation_ = nullptr;
-    QPushButton* btnFlipH_ = nullptr;
-    QPushButton* btnFlipV_ = nullptr;
 
     // Output Page Controls
     QWidget* outputPage_ = nullptr;
@@ -58,6 +52,8 @@ private:
     QSpinBox* spinSubdivX_ = nullptr;      // columns
     QSpinBox* spinSubdivY_ = nullptr;      // rows
     QPushButton* btnResetWarp_ = nullptr;
+    QPushButton* btnOutFlipH_ = nullptr;
+    QPushButton* btnOutFlipV_ = nullptr;
 
     // Corner Pins
     QDoubleSpinBox* spinTL_X_ = nullptr;

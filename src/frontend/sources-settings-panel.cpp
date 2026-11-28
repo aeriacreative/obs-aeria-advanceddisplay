@@ -81,42 +81,7 @@ void SourcesSettingsPanel::SetupInputPage() {
     addRow(1, "Y:", spinInY_);
     addRow(2, "Width:", spinInWidth_, 1.0);
     addRow(3, "Height:", spinInHeight_, 1.0);
-    addRow(4, "Left (Crop):", spinInLeft_, 0.0);
-    addRow(5, "Top (Crop):", spinInTop_, 0.0);
-    addRow(6, "Right (Crop):", spinInRight_, 0.0);
-    addRow(7, "Bottom (Crop):", spinInBottom_, 0.0);
-    addRow(8, "Rotation:", spinInRotation_, -360.0);
-    spinInRotation_->setRange(-360.0, 360.0);
-    spinInRotation_->setSuffix("°");
-    spinInRotation_->setDecimals(2);
-    spinInRotation_->setSingleStep(0.1);
-
-    // Flip Buttons
-    auto* lblFlip = new QLabel("Flip:", inputPage_);
-    lblFlip->setMinimumWidth(82);
-    grid->addWidget(lblFlip, 9, 0);
-
-    auto* flipBox = new QWidget(inputPage_);
-    auto* flipLayout = new QHBoxLayout(flipBox);
-    flipLayout->setContentsMargins(0, 0, 0, 0);
-    flipLayout->setSpacing(6);
-
-    btnFlipH_ = new QPushButton("Horizontal", flipBox);
-    btnFlipH_->setCheckable(true);
-    btnFlipH_->setFixedHeight(24);
-    btnFlipH_->setCursor(Qt::PointingHandCursor);
-    connect(btnFlipH_, &QPushButton::toggled, this, &SourcesSettingsPanel::OnInputValuesChanged);
-    flipLayout->addWidget(btnFlipH_);
-
-    btnFlipV_ = new QPushButton("Vertical", flipBox);
-    btnFlipV_->setCheckable(true);
-    btnFlipV_->setFixedHeight(24);
-    btnFlipV_->setCursor(Qt::PointingHandCursor);
-    connect(btnFlipV_, &QPushButton::toggled, this, &SourcesSettingsPanel::OnInputValuesChanged);
-    flipLayout->addWidget(btnFlipV_);
-
-    grid->addWidget(flipBox, 9, 1);
-    grid->setRowStretch(10, 1);
+    grid->setRowStretch(4, 1);
 
     stackWidget_->addWidget(inputPage_);
 }
@@ -224,6 +189,34 @@ void SourcesSettingsPanel::SetupOutputPage() {
     connect(btnResetWarp_, &QPushButton::clicked, this, &SourcesSettingsPanel::OnResetPerspective);
     layout->addWidget(btnResetWarp_);
 
+    // Flip Output Buttons (membalik konten dalam frame, bukan frame itu sendiri)
+    auto* flipOutBox = new QWidget(outputPage_);
+    auto* flipOutLayout = new QHBoxLayout(flipOutBox);
+    flipOutLayout->setContentsMargins(0, 0, 0, 0);
+    flipOutLayout->setSpacing(6);
+
+    auto* lblFlipOut = new QLabel("Flip:", outputPage_);
+    lblFlipOut->setMinimumWidth(50);
+    flipOutLayout->addWidget(lblFlipOut);
+
+    btnOutFlipH_ = new QPushButton("Horizontal", flipOutBox);
+    btnOutFlipH_->setCheckable(true);
+    btnOutFlipH_->setFixedHeight(24);
+    btnOutFlipH_->setCursor(Qt::PointingHandCursor);
+    btnOutFlipH_->setToolTip("Flip konten frame secara horizontal (kiri-kanan)");
+    connect(btnOutFlipH_, &QPushButton::toggled, this, &SourcesSettingsPanel::OnOutputFlipChanged);
+    flipOutLayout->addWidget(btnOutFlipH_);
+
+    btnOutFlipV_ = new QPushButton("Vertical", flipOutBox);
+    btnOutFlipV_->setCheckable(true);
+    btnOutFlipV_->setFixedHeight(24);
+    btnOutFlipV_->setCursor(Qt::PointingHandCursor);
+    btnOutFlipV_->setToolTip("Flip konten frame secara vertikal (atas-bawah)");
+    connect(btnOutFlipV_, &QPushButton::toggled, this, &SourcesSettingsPanel::OnOutputFlipChanged);
+    flipOutLayout->addWidget(btnOutFlipV_);
+
+    layout->addWidget(flipOutBox);
+
     // Output Transform Grid (Pos X, Pos Y, Scale, Rotation)
     auto* trGrid = new QGridLayout();
     trGrid->setContentsMargins(0, 0, 0, 0);
@@ -304,13 +297,6 @@ void SourcesSettingsPanel::RefreshPanel() {
     spinInY_->setValue(src->input.y);
     spinInWidth_->setValue(src->input.width);
     spinInHeight_->setValue(src->input.height);
-    spinInLeft_->setValue(src->input.crop_left);
-    spinInTop_->setValue(src->input.crop_top);
-    spinInRight_->setValue(src->input.crop_right);
-    spinInBottom_->setValue(src->input.crop_bottom);
-    spinInRotation_->setValue(src->input.rotation);
-    btnFlipH_->setChecked(src->input.flip_h);
-    btnFlipV_->setChecked(src->input.flip_v);
 
     // Populate Output Values
     OutputEditMode mode = DisplayModel::Instance().GetEditMode();
@@ -336,6 +322,8 @@ void SourcesSettingsPanel::RefreshPanel() {
     spinOutScaleX_->setValue(src->output.scale_x);
     spinOutScaleY_->setValue(src->output.scale_y);
     spinOutRotation_->setValue(src->output.rotation);
+    btnOutFlipH_->setChecked(src->output.flip_h);
+    btnOutFlipV_->setChecked(src->output.flip_v);
 
     updating_ = false;
 }
@@ -351,13 +339,6 @@ void SourcesSettingsPanel::OnInputValuesChanged() {
     in.y = static_cast<float>(spinInY_->value());
     in.width = static_cast<float>(spinInWidth_->value());
     in.height = static_cast<float>(spinInHeight_->value());
-    in.crop_left = static_cast<float>(spinInLeft_->value());
-    in.crop_top = static_cast<float>(spinInTop_->value());
-    in.crop_right = static_cast<float>(spinInRight_->value());
-    in.crop_bottom = static_cast<float>(spinInBottom_->value());
-    in.rotation = static_cast<float>(spinInRotation_->value());
-    in.flip_h = btnFlipH_->isChecked();
-    in.flip_v = btnFlipV_->isChecked();
 
     DisplayModel::Instance().UpdateSourceInput(canvas->id, src->id, in);
 }
@@ -470,6 +451,18 @@ void SourcesSettingsPanel::OnResetPerspective() {
     src->output.ResetCorners(src->input.width, src->input.height, src->input.x, src->input.y);
     DisplayModel::Instance().UpdateSourceOutput(canvas->id, src->id, src->output);
     RefreshPanel();
+}
+
+void SourcesSettingsPanel::OnOutputFlipChanged() {
+    if (updating_) return;
+    auto* src = DisplayModel::Instance().GetSelectedSource();
+    auto* canvas = DisplayModel::Instance().GetActiveCanvas();
+    if (!src || !canvas || src->locked) return;
+
+    OutputTransform out = src->output;
+    out.flip_h = btnOutFlipH_->isChecked();
+    out.flip_v = btnOutFlipV_->isChecked();
+    DisplayModel::Instance().UpdateSourceOutput(canvas->id, src->id, out);
 }
 
 } // namespace AeriaDisplay

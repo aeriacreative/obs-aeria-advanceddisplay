@@ -968,6 +968,10 @@ technique Draw
             float u1 = (inX + inW) / static_cast<float>(width);
             float v1 = (inY + inH) / static_cast<float>(height);
 
+            // Output flip: balik UV agar konten dalam frame terbalik (bukan frame itu sendiri)
+            if (frame->output.flip_h) std::swap(u0, u1);
+            if (frame->output.flip_v) std::swap(v0, v1);
+
             if (frame->output.subdivisionX > 1 || frame->output.subdivisionY > 1) {
                 // Render via Grid Subdivision Mesh (supports asymmetric X/Y)
                 int sx = std::max(1, frame->output.subdivisionX);

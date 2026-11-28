@@ -69,6 +69,8 @@ struct OutputTransform {
     float scale_x = 1.0f;
     float scale_y = 1.0f;
     float rotation = 0.0f; // in degrees
+    bool flip_h = false; // Flip konten horizontal (kiri-kanan)
+    bool flip_v = false; // Flip konten vertikal (atas-bawah)
 
     // 4 Corner points: 0=TL, 1=TR, 2=BR, 3=BL (in Output Canvas coordinate space)
     Point2D corners[4] = {

@@ -58,6 +58,8 @@ obs_data_t* DisplaySerializer::SaveToObsData(const DisplayConfig& config) {
             obs_data_set_double(outData, "scale_x", src.output.scale_x);
             obs_data_set_double(outData, "scale_y", src.output.scale_y);
             obs_data_set_double(outData, "rotation", src.output.rotation);
+            obs_data_set_bool(outData, "flip_h", src.output.flip_h);
+            obs_data_set_bool(outData, "flip_v", src.output.flip_v);
             obs_data_set_int(outData, "subdivision_x", src.output.subdivisionX);
             obs_data_set_int(outData, "subdivision_y", src.output.subdivisionY);
             // Legacy field for backward compat
@@ -184,6 +186,8 @@ bool DisplaySerializer::LoadFromObsData(DisplayConfig& config, obs_data_t* data)
                         if (cs.output.scale_x == 0.0f) cs.output.scale_x = 1.0f;
                         if (cs.output.scale_y == 0.0f) cs.output.scale_y = 1.0f;
                         cs.output.rotation = static_cast<float>(obs_data_get_double(outData, "rotation"));
+                        cs.output.flip_h = obs_data_get_bool(outData, "flip_h");
+                        cs.output.flip_v = obs_data_get_bool(outData, "flip_v");
                         cs.output.subdivision = static_cast<int>(obs_data_get_int(outData, "subdivision"));
                         if (cs.output.subdivision < 1) cs.output.subdivision = 1;
                         // Load X/Y subdivision (new in v0.1.8), fallback to legacy square value
