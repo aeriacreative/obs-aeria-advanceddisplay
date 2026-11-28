@@ -58,7 +58,10 @@ obs_data_t* DisplaySerializer::SaveToObsData(const DisplayConfig& config) {
             obs_data_set_double(outData, "scale_x", src.output.scale_x);
             obs_data_set_double(outData, "scale_y", src.output.scale_y);
             obs_data_set_double(outData, "rotation", src.output.rotation);
-            obs_data_set_int(outData, "subdivision", src.output.subdivision);
+            obs_data_set_int(outData, "subdivision_x", src.output.subdivisionX);
+            obs_data_set_int(outData, "subdivision_y", src.output.subdivisionY);
+            // Legacy field for backward compat
+            obs_data_set_int(outData, "subdivision", src.output.subdivisionX);
 
             // Corners (4 points)
             obs_data_array_t* cornersArray = obs_data_array_create();
@@ -183,6 +186,11 @@ bool DisplaySerializer::LoadFromObsData(DisplayConfig& config, obs_data_t* data)
                         cs.output.rotation = static_cast<float>(obs_data_get_double(outData, "rotation"));
                         cs.output.subdivision = static_cast<int>(obs_data_get_int(outData, "subdivision"));
                         if (cs.output.subdivision < 1) cs.output.subdivision = 1;
+                        // Load X/Y subdivision (new in v0.1.8), fallback to legacy square value
+                        cs.output.subdivisionX = static_cast<int>(obs_data_get_int(outData, "subdivision_x"));
+                        cs.output.subdivisionY = static_cast<int>(obs_data_get_int(outData, "subdivision_y"));
+                        if (cs.output.subdivisionX < 1) cs.output.subdivisionX = cs.output.subdivision;
+                        if (cs.output.subdivisionY < 1) cs.output.subdivisionY = cs.output.subdivision;
 
                         obs_data_array_t* cornersArray = obs_data_get_array(outData, "corners");
                         if (cornersArray && obs_data_array_count(cornersArray) >= 4) {

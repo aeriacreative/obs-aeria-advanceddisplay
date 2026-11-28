@@ -26,7 +26,7 @@ AdvancedDisplayWindow::AdvancedDisplayWindow(QWidget* parent)
     : QDialog(parent)
 {
     setWindowTitle(QString("Advanced Display v%1").arg(PLUGIN_VERSION));
-    setWindowFlags(Qt::Window | Qt::WindowMinMaxButtonsHint | Qt::WindowCloseButtonHint);
+    setWindowFlags(Qt::Window | Qt::WindowTitleHint | Qt::WindowSystemMenuHint | Qt::WindowMinMaxButtonsHint | Qt::WindowCloseButtonHint);
     setSizeGripEnabled(true);
     setMinimumSize(920, 560);
     resize(1240, 780);

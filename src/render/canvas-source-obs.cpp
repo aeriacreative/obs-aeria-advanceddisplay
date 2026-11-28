@@ -968,11 +968,13 @@ technique Draw
             float u1 = (inX + inW) / static_cast<float>(width);
             float v1 = (inY + inH) / static_cast<float>(height);
 
-            if (frame->output.subdivision > 1) {
-                // Render via Grid Subdivision Mesh
-                int sub = frame->output.subdivision;
-                int count = sub + 1;
-                if (static_cast<int>(frame->output.grid_points.size()) != count * count) {
+            if (frame->output.subdivisionX > 1 || frame->output.subdivisionY > 1) {
+                // Render via Grid Subdivision Mesh (supports asymmetric X/Y)
+                int sx = std::max(1, frame->output.subdivisionX);
+                int sy = std::max(1, frame->output.subdivisionY);
+                int colPts = sx + 1;
+                int rowPts = sy + 1;
+                if (static_cast<int>(frame->output.grid_points.size()) != colPts * rowPts) {
                     frame->output.RebuildGridPoints();
                 }
 
@@ -987,18 +989,18 @@ technique Draw
                 while (gs_effect_loop(effect, "Draw")) {
                     gs_render_start(true);
                     constexpr int kMicroSteps = 6;
-                    for (int r = 0; r < sub; ++r) {
-                        float rowV0 = v0 + (v1 - v0) * (static_cast<float>(r) / static_cast<float>(sub));
-                        float rowV1 = v0 + (v1 - v0) * (static_cast<float>(r + 1) / static_cast<float>(sub));
+                    for (int r = 0; r < sy; ++r) {
+                        float rowV0 = v0 + (v1 - v0) * (static_cast<float>(r) / static_cast<float>(sy));
+                        float rowV1 = v0 + (v1 - v0) * (static_cast<float>(r + 1) / static_cast<float>(sy));
 
-                        for (int c = 0; c < sub; ++c) {
-                            float colU0 = u0 + (u1 - u0) * (static_cast<float>(c) / static_cast<float>(sub));
-                            float colU1 = u0 + (u1 - u0) * (static_cast<float>(c + 1) / static_cast<float>(sub));
+                        for (int c = 0; c < sx; ++c) {
+                            float colU0 = u0 + (u1 - u0) * (static_cast<float>(c) / static_cast<float>(sx));
+                            float colU1 = u0 + (u1 - u0) * (static_cast<float>(c + 1) / static_cast<float>(sx));
 
-                            const Point2D& pTL = frame->output.grid_points[r * count + c];
-                            const Point2D& pTR = frame->output.grid_points[r * count + (c + 1)];
-                            const Point2D& pBL = frame->output.grid_points[(r + 1) * count + c];
-                            const Point2D& pBR = frame->output.grid_points[(r + 1) * count + (c + 1)];
+                            const Point2D& pTL = frame->output.grid_points[r * colPts + c];
+                            const Point2D& pTR = frame->output.grid_points[r * colPts + (c + 1)];
+                            const Point2D& pBL = frame->output.grid_points[(r + 1) * colPts + c];
+                            const Point2D& pBR = frame->output.grid_points[(r + 1) * colPts + (c + 1)];
 
                             auto bilerpPt = [&](float lu, float lv) -> Point2D {
                                 float tx = pTL.x * (1.0f - lu) + pTR.x * lu;

@@ -3,6 +3,7 @@
 #include <QWidget>
 #include <QLabel>
 #include <QDoubleSpinBox>
+#include <QSpinBox>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QStackedWidget>
@@ -25,6 +26,7 @@ private slots:
     void OnOutputCornerChanged();
     void OnOutputTransformChanged();
     void OnSubdivisionChanged(int index);
+    void OnCustomSubdivChanged();
     void OnResetPerspective();
 
 private:
@@ -56,6 +58,9 @@ private:
     QPushButton* btnModeEditPoint_ = nullptr;
     QPushButton* btnModeTransform_ = nullptr;
     QComboBox* comboSubdivision_ = nullptr;
+    QWidget* customSubdivBox_ = nullptr;   // shown only for Custom
+    QSpinBox* spinSubdivX_ = nullptr;      // columns
+    QSpinBox* spinSubdivY_ = nullptr;      // rows
     QPushButton* btnResetWarp_ = nullptr;
 
     // Corner Pins

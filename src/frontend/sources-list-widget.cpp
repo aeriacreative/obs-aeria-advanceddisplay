@@ -105,31 +105,19 @@ QWidget* CreateSourceRowWidget(QListWidget* parentList,
     layout->setSpacing(6);
     layout->setAlignment(Qt::AlignVCenter);
 
-    auto* badge = new QLabel(SourceTypeBadgeText(src.type), row);
-    badge->setObjectName("aeriaSourceBadge");
-    badge->setFixedSize(36, 18);
-    badge->setAlignment(Qt::AlignCenter);
-    badge->setContentsMargins(0, 0, 0, 0);
-    badge->setFrameShape(QFrame::StyledPanel);
-    badge->setStyleSheet("#aeriaSourceBadge { background: transparent; padding: 0px; margin: 0px; }");
-    badge->setEnabled(src.visible);
-    QFont badgeFont = badge->font();
-    badgeFont.setPixelSize(10);
-    badgeFont.setBold(true);
-    badge->setFont(badgeFont);
-    layout->addWidget(badge, 0, Qt::AlignVCenter);
-
-    auto* nameLabel = new QLabel(displayText, row);
+    // Inline badge: "<b>FRM</b> - Frame 1" as rich text in one label
+    QString badgeAbbr = SourceTypeBadgeText(src.type);
+    QString richText = QString("<b>%1</b> - %2").arg(badgeAbbr.toHtmlEscaped(), displayText.toHtmlEscaped());
+    auto* nameLabel = new QLabel(row);
     nameLabel->setObjectName("aeriaSourceName");
+    nameLabel->setTextFormat(Qt::RichText);
+    nameLabel->setText(richText);
     nameLabel->setMinimumWidth(20);
     nameLabel->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     nameLabel->setAttribute(Qt::WA_TranslucentBackground);
     nameLabel->setToolTip(displayText);
     nameLabel->setStyleSheet("#aeriaSourceName { background: transparent; }");
     nameLabel->setEnabled(src.visible);
-    QFont nameFont = nameLabel->font();
-    if (isFrame) nameFont.setBold(true);
-    nameLabel->setFont(nameFont);
     layout->addWidget(nameLabel, 1);
 
     auto* vis = new QCheckBox(row);

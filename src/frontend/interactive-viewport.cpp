@@ -64,9 +64,19 @@ namespace {
         return handleInt == 1 || handleInt == 3 || handleInt == 5 || handleInt == 7;
     }
 
+    // Square subdivision (legacy helper)
     bool IsGridCornerIndex(int idx, int sub) {
         int count = sub + 1;
         return idx == 0 || idx == sub || idx == count * sub || idx == (count * count - 1);
+    }
+    // Asymmetric X/Y subdivision: colPts = sx+1, rowPts = sy+1
+    bool IsGridCornerIndexXY(int idx, int sx, int sy) {
+        int colPts = sx + 1;
+        int rowPts = sy + 1;
+        int total = colPts * rowPts;
+        (void)total;
+        // 4 corner linear indices: TL=0, TR=sx, BL=(sy)*colPts, BR=(sy)*colPts+sx
+        return idx == 0 || idx == sx || idx == sy * colPts || idx == sy * colPts + sx;
     }
 
     void GetSourceNativeSize(const CanvasSource& src, const VirtualCanvas& ownerCanvas, float& outW, float& outH) {
@@ -1083,23 +1093,25 @@ void InteractiveViewport::RenderOnGraphicsThread(uint32_t cx, uint32_t cy) {
                 }
             }
 
-            if (frame->output.subdivision > 1) {
-                int sub = frame->output.subdivision;
-                int count = sub + 1;
-                if (static_cast<int>(frame->output.grid_points.size()) == count * count) {
+            if (frame->output.subdivisionX > 1 || frame->output.subdivisionY > 1) {
+                int sx = std::max(1, frame->output.subdivisionX);
+                int sy = std::max(1, frame->output.subdivisionY);
+                int colPts = sx + 1;
+                int rowPts = sy + 1;
+                if (static_cast<int>(frame->output.grid_points.size()) == colPts * rowPts) {
                     float gThick = 1.0f * pxToCanvas;
                     float gd = 5.0f * pxToCanvas, gg = 4.0f * pxToCanvas;
-                    for (int r = 0; r < count; ++r) {
-                        for (int c = 0; c < count - 1; ++c) {
-                            QPointF p1(frame->output.grid_points[r * count + c].x, frame->output.grid_points[r * count + c].y);
-                            QPointF p2(frame->output.grid_points[r * count + c + 1].x, frame->output.grid_points[r * count + c + 1].y);
+                    for (int r = 0; r < rowPts; ++r) {
+                        for (int c = 0; c < colPts - 1; ++c) {
+                            QPointF p1(frame->output.grid_points[r * colPts + c].x, frame->output.grid_points[r * colPts + c].y);
+                            QPointF p2(frame->output.grid_points[r * colPts + c + 1].x, frame->output.grid_points[r * colPts + c + 1].y);
                             DrawDashedLineGPU(p1, p2, gThick, gd, gg, st.badgeText, 0.45f);
                         }
                     }
-                    for (int c = 0; c < count; ++c) {
-                        for (int r = 0; r < count - 1; ++r) {
-                            QPointF p1(frame->output.grid_points[r * count + c].x, frame->output.grid_points[r * count + c].y);
-                            QPointF p2(frame->output.grid_points[(r + 1) * count + c].x, frame->output.grid_points[(r + 1) * count + c].y);
+                    for (int c = 0; c < colPts; ++c) {
+                        for (int r = 0; r < rowPts - 1; ++r) {
+                            QPointF p1(frame->output.grid_points[r * colPts + c].x, frame->output.grid_points[r * colPts + c].y);
+                            QPointF p2(frame->output.grid_points[(r + 1) * colPts + c].x, frame->output.grid_points[(r + 1) * colPts + c].y);
                             DrawDashedLineGPU(p1, p2, gThick, gd, gg, st.badgeText, 0.45f);
                         }
                     }
@@ -1122,11 +1134,12 @@ void InteractiveViewport::RenderOnGraphicsThread(uint32_t cx, uint32_t cy) {
                 for (int i = 0; i < 4; ++i) {
                     cPts[i] = QPointF(frame->output.corners[i].x, frame->output.corners[i].y);
                 }
-                if (frame->output.subdivision > 1) {
-                    int sub = frame->output.subdivision;
+                if (frame->output.subdivisionX > 1 || frame->output.subdivisionY > 1) {
+                    int sx = std::max(1, frame->output.subdivisionX);
+                    int sy = std::max(1, frame->output.subdivisionY);
                     int total = static_cast<int>(frame->output.grid_points.size());
                     for (int idx = 0; idx < total; ++idx) {
-                        if (IsGridCornerIndex(idx, sub)) continue;
+                        if (IsGridCornerIndexXY(idx, sx, sy)) continue;
                         QPointF gpt(frame->output.grid_points[idx].x, frame->output.grid_points[idx].y);
                         bool isGridSel = (st.activeGrid == idx) ||
                                          (std::find(st.selectedGridPts.begin(), st.selectedGridPts.end(), idx) != st.selectedGridPts.end());
@@ -1761,7 +1774,7 @@ void InteractiveViewport::mousePressEvent(QMouseEvent* event) {
                     return;
                 }
 
-                if (selSrc->output.subdivision > 1) {
+                if (selSrc->output.subdivisionX > 1 || selSrc->output.subdivisionY > 1) {
                     int gIdx = HitTestGridPoints(selSrc->output.grid_points, selSrc->output.subdivision, drag_start_canvas_, 11.0f);
                     if (gIdx >= 0) {
                         if (shiftDown || ctrlDown) {
@@ -2029,7 +2042,7 @@ void InteractiveViewport::mouseMoveEvent(QMouseEvent* event) {
                     if (pinIdx >= 0) {
                         setCursor(Qt::CrossCursor);
                         handleHovered = true;
-                    } else if (selSrc->output.subdivision > 1 &&
+                    } else if ((selSrc->output.subdivisionX > 1 || selSrc->output.subdivisionY > 1) &&
                                HitTestGridPoints(selSrc->output.grid_points, selSrc->output.subdivision, currentCanvas, 11.0f) >= 0) {
                         setCursor(Qt::CrossCursor);
                         handleHovered = true;
@@ -2064,8 +2077,8 @@ void InteractiveViewport::mouseMoveEvent(QMouseEvent* event) {
                     else nextCorners.insert(i);
                 }
             }
-            if (selSrc->output.subdivision > 1) {
-                int sub = selSrc->output.subdivision;
+            if (selSrc->output.subdivisionX > 1 || selSrc->output.subdivisionY > 1) {
+                int sub = std::max(selSrc->output.subdivisionX, selSrc->output.subdivisionY);
                 for (int idx = 0; idx < static_cast<int>(selSrc->output.grid_points.size()); ++idx) {
                     if (IsGridCornerIndex(idx, sub)) continue;
                     QPointF pt(selSrc->output.grid_points[idx].x, selSrc->output.grid_points[idx].y);
@@ -2704,15 +2717,17 @@ void InteractiveViewport::mouseMoveEvent(QMouseEvent* event) {
     } else if (drag_mode_ == DragMode::MovePoints) {
         bool shiftDown = (event->modifiers() & Qt::ShiftModifier) != 0;
         OutputTransform updated = orig_output_;
-        int sub = std::max(1, updated.subdivision);
-        int count = sub + 1;
-        if (sub > 1 && static_cast<int>(updated.grid_points.size()) != count * count) {
+        int subX = std::max(1, updated.subdivisionX);
+        int subY = std::max(1, updated.subdivisionY);
+        int colPts = subX + 1;
+        int rowPts = subY + 1;
+        if ((subX > 1 || subY > 1) && static_cast<int>(updated.grid_points.size()) != colPts * rowPts) {
             updated.RebuildGridPoints();
             orig_output_.grid_points = updated.grid_points;
         }
 
         bool onlyGridPoints = selected_corner_indices_.empty() && !selected_grid_indices_.empty();
-        if (onlyGridPoints && sub > 1 && shiftDown) {
+        if (onlyGridPoints && (subX > 1 || subY > 1) && shiftDown) {
             // Constrain movement along perspective edge axes defined by the 4 main corner points
             QPointF tl(orig_output_.corners[0].x, orig_output_.corners[0].y);
             QPointF tr(orig_output_.corners[1].x, orig_output_.corners[1].y);
@@ -2722,10 +2737,10 @@ void InteractiveViewport::mouseMoveEvent(QMouseEvent* event) {
             int anchorIdx = (active_grid_index_ >= 0 && selected_grid_indices_.count(active_grid_index_))
                                 ? active_grid_index_
                                 : *selected_grid_indices_.begin();
-            int r0 = anchorIdx / count;
-            int c0 = anchorIdx % count;
-            double u0 = static_cast<double>(c0) / sub;
-            double v0 = static_cast<double>(r0) / sub;
+            int r0 = anchorIdx / colPts;
+            int c0 = anchorIdx % colPts;
+            double u0 = static_cast<double>(c0) / static_cast<double>(std::max(1, subX));
+            double v0 = static_cast<double>(r0) / static_cast<double>(std::max(1, subY));
 
             QPointF dirU0 = (tr - tl) * (1.0 - v0) + (br - bl) * v0;
             QPointF dirV0 = (bl - tl) * (1.0 - u0) + (br - tr) * u0;
@@ -2742,8 +2757,8 @@ void InteractiveViewport::mouseMoveEvent(QMouseEvent* event) {
                 double t = (lenU0 > 1.0) ? (projU / lenU0) : (projU / 100.0);
                 for (int idx : selected_grid_indices_) {
                     if (idx < 0 || idx >= static_cast<int>(updated.grid_points.size())) continue;
-                    int r = idx / count;
-                    double vk = static_cast<double>(r) / sub;
+                    int r = idx / colPts;
+                    double vk = static_cast<double>(r) / static_cast<double>(std::max(1, subY));
                     QPointF dirUk = (lenU0 > 1.0) ? ((tr - tl) * (1.0 - vk) + (br - bl) * vk) : QPointF(100.0, 0.0);
                     QPointF shift = t * dirUk;
                     updated.grid_points[idx].x = orig_output_.grid_points[idx].x + static_cast<float>(shift.x());
@@ -2753,8 +2768,8 @@ void InteractiveViewport::mouseMoveEvent(QMouseEvent* event) {
                 double t = (lenV0 > 1.0) ? (projV / lenV0) : (projV / 100.0);
                 for (int idx : selected_grid_indices_) {
                     if (idx < 0 || idx >= static_cast<int>(updated.grid_points.size())) continue;
-                    int c = idx % count;
-                    double uk = static_cast<double>(c) / sub;
+                    int c = idx % colPts;
+                    double uk = static_cast<double>(c) / static_cast<double>(std::max(1, subX));
                     QPointF dirVk = (lenV0 > 1.0) ? ((bl - tl) * (1.0 - uk) + (br - tr) * uk) : QPointF(0.0, 100.0);
                     QPointF shift = t * dirVk;
                     updated.grid_points[idx].x = orig_output_.grid_points[idx].x + static_cast<float>(shift.x());
@@ -2803,21 +2818,21 @@ void InteractiveViewport::mouseMoveEvent(QMouseEvent* event) {
             }
         }
 
-        if (sub > 1 && static_cast<int>(updated.grid_points.size()) == count * count) {
+        if ((subX > 1 || subY > 1) && static_cast<int>(updated.grid_points.size()) == colPts * rowPts) {
             float dcx[4], dcy[4];
             for (int i = 0; i < 4; ++i) {
                 dcx[i] = updated.corners[i].x - orig_output_.corners[i].x;
                 dcy[i] = updated.corners[i].y - orig_output_.corners[i].y;
             }
-            for (int r = 0; r < count; ++r) {
-                float v = static_cast<float>(r) / static_cast<float>(sub);
-                for (int c = 0; c < count; ++c) {
-                    int idx = r * count + c;
+            for (int r = 0; r < rowPts; ++r) {
+                float v = static_cast<float>(r) / static_cast<float>(std::max(1, subY));
+                for (int c = 0; c < colPts; ++c) {
+                    int idx = r * colPts + c;
                     if (selected_grid_indices_.count(idx)) {
                         updated.grid_points[idx].x = orig_output_.grid_points[idx].x + dx;
                         updated.grid_points[idx].y = orig_output_.grid_points[idx].y + dy;
                     } else if (!selected_corner_indices_.empty()) {
-                        float u = static_cast<float>(c) / static_cast<float>(sub);
+                        float u = static_cast<float>(c) / static_cast<float>(std::max(1, subX));
                         float w0 = (1.0f - u) * (1.0f - v);
                         float w1 = u * (1.0f - v);
                         float w2 = u * v;

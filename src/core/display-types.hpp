@@ -78,10 +78,15 @@ struct OutputTransform {
         Point2D(0.0f, 1080.0f)
     };
 
-    // Subdivision grid: 1 = 1x1 (4 corners), 2 = 2x2 (9 points), 3 = 3x3 (16 points), 4 = 4x4 (25 points)
+    // Subdivision grid: square presets (1–4) or custom X/Y
+    // subdivisionX = columns, subdivisionY = rows
+    int subdivisionX = 1;
+    int subdivisionY = 1;
+
+    // Legacy field kept for serialization compat — not used for rendering
     int subdivision = 1;
 
-    // Grid points: (subdivision + 1) * (subdivision + 1) control points
+    // Grid points: (subdivisionX + 1) * (subdivisionY + 1) control points
     std::vector<Point2D> grid_points;
 
     void ResetCorners(float w, float h, float offsetX = 0.0f, float offsetY = 0.0f) {
@@ -120,14 +125,20 @@ struct OutputTransform {
     }
 
     void RebuildGridPoints() {
-        int count = subdivision + 1;
+        int cols = subdivisionX;
+        int rows = subdivisionY;
+        if (cols < 1) cols = 1;
+        if (rows < 1) rows = 1;
+
+        int colPts = cols + 1;
+        int rowPts = rows + 1;
         grid_points.clear();
-        grid_points.reserve(count * count);
+        grid_points.reserve(colPts * rowPts);
 
         // Bilinear interpolation across the 4 corners:
         // C0=TL, C1=TR, C2=BR, C3=BL
-        for (int row = 0; row < count; ++row) {
-            float v = static_cast<float>(row) / static_cast<float>(subdivision);
+        for (int row = 0; row < rowPts; ++row) {
+            float v = static_cast<float>(row) / static_cast<float>(rows);
             // Top to bottom interpolation along left and right edges
             Point2D leftEdge(
                 corners[0].x * (1.0f - v) + corners[3].x * v,
@@ -138,8 +149,8 @@ struct OutputTransform {
                 corners[1].y * (1.0f - v) + corners[2].y * v
             );
 
-            for (int col = 0; col < count; ++col) {
-                float u = static_cast<float>(col) / static_cast<float>(subdivision);
+            for (int col = 0; col < colPts; ++col) {
+                float u = static_cast<float>(col) / static_cast<float>(cols);
                 Point2D p(
                     leftEdge.x * (1.0f - u) + rightEdge.x * u,
                     leftEdge.y * (1.0f - u) + rightEdge.y * u
