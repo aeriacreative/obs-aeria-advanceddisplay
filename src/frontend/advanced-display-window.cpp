@@ -13,6 +13,9 @@
 #include <QCloseEvent>
 #include <QHideEvent>
 #include <QEvent>
+#include <QKeyEvent>
+#include <QLineEdit>
+#include <QAbstractSpinBox>
 #include <QMenu>
 #include <obs-module.h>
 #include <unordered_set>
@@ -440,6 +443,55 @@ void AdvancedDisplayWindow::OnCancel() {
 
     VideoFeedCapture::Instance().ReleaseAllActiveSources();
     reject();
+}
+
+bool AdvancedDisplayWindow::event(QEvent* event) {
+    if (event->type() == QEvent::ShortcutOverride || event->type() == QEvent::KeyPress) {
+        auto* ke = static_cast<QKeyEvent*>(event);
+        const int key = ke->key();
+        const Qt::KeyboardModifiers mods = ke->modifiers();
+        const bool ctrl = (mods & Qt::ControlModifier) != 0;
+        QWidget* fw = focusWidget();
+        bool inLineEdit = (qobject_cast<QLineEdit*>(fw) != nullptr &&
+                           qobject_cast<QAbstractSpinBox*>(fw ? fw->parentWidget() : nullptr) == nullptr);
+        bool inSpinBox = (qobject_cast<QAbstractSpinBox*>(fw) != nullptr ||
+                          (fw && qobject_cast<QAbstractSpinBox*>(fw->parentWidget()) != nullptr));
+
+        if (ctrl && (key == Qt::Key_Z || key == Qt::Key_Y) && !inLineEdit) {
+            if (event->type() == QEvent::ShortcutOverride) {
+                event->accept();
+                return true;
+            }
+            if (key == Qt::Key_Z) {
+                if (mods & Qt::ShiftModifier) OnRedo();
+                else OnUndo();
+            } else {
+                OnRedo();
+            }
+            event->accept();
+            return true;
+        }
+
+        if (event->type() == QEvent::ShortcutOverride) {
+            bool inSourcesList = (sourcesList_ && fw && sourcesList_->isAncestorOf(fw));
+            if (!inLineEdit && !inSpinBox && !inSourcesList) {
+                if ((ctrl && (key == Qt::Key_C || key == Qt::Key_V || key == Qt::Key_D ||
+                              key == Qt::Key_R || key == Qt::Key_F || key == Qt::Key_E)) ||
+                    key == Qt::Key_Delete || key == Qt::Key_Backspace ||
+                    key == Qt::Key_F2 || key == Qt::Key_Space ||
+                    key == Qt::Key_Left || key == Qt::Key_Right ||
+                    key == Qt::Key_Up || key == Qt::Key_Down) {
+                    event->accept();
+                    return true;
+                }
+            }
+        }
+    }
+    return QDialog::event(event);
+}
+
+void AdvancedDisplayWindow::keyPressEvent(QKeyEvent* event) {
+    QDialog::keyPressEvent(event);
 }
 
 void AdvancedDisplayWindow::closeEvent(QCloseEvent* event) {

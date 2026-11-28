@@ -14,6 +14,7 @@
 #include <QKeySequence>
 #include <obs-frontend-api.h>
 #include <algorithm>
+#include <cstring>
 
 namespace AeriaDisplay {
 
@@ -79,13 +80,13 @@ void SyncListsFromModel(QListWidget* framesList, QListWidget* inputsList) {
 
 QString SourceTypeBadgeText(SourceType type) {
     switch (type) {
-    case SourceType::Frame:      return "Frame";
-    case SourceType::ProgramOut: return "Program";
-    case SourceType::Scene:      return "Scene";
-    case SourceType::Canvas:     return "Canvas";
-    case SourceType::ObsSource:  return "Source";
+    case SourceType::Frame:      return "FRM";
+    case SourceType::ProgramOut: return "PGM";
+    case SourceType::Scene:      return "SCN";
+    case SourceType::Canvas:     return "CVS";
+    case SourceType::ObsSource:  return "SRC";
     }
-    return "Source";
+    return "SRC";
 }
 
 QWidget* CreateSourceRowWidget(QListWidget* parentList,
@@ -102,19 +103,21 @@ QWidget* CreateSourceRowWidget(QListWidget* parentList,
     auto* layout = new QHBoxLayout(row);
     layout->setContentsMargins(6, 2, 2, 2);
     layout->setSpacing(6);
+    layout->setAlignment(Qt::AlignVCenter);
 
     auto* badge = new QLabel(SourceTypeBadgeText(src.type), row);
     badge->setObjectName("aeriaSourceBadge");
-    badge->setFixedSize(48, 20);
+    badge->setFixedSize(36, 18);
     badge->setAlignment(Qt::AlignCenter);
+    badge->setContentsMargins(0, 0, 0, 0);
     badge->setFrameShape(QFrame::StyledPanel);
-    badge->setStyleSheet("#aeriaSourceBadge { background: transparent; }");
+    badge->setStyleSheet("#aeriaSourceBadge { background: transparent; padding: 0px; margin: 0px; }");
     badge->setEnabled(src.visible);
     QFont badgeFont = badge->font();
-    badgeFont.setPointSize(7);
+    badgeFont.setPixelSize(10);
     badgeFont.setBold(true);
     badge->setFont(badgeFont);
-    layout->addWidget(badge);
+    layout->addWidget(badge, 0, Qt::AlignVCenter);
 
     auto* nameLabel = new QLabel(displayText, row);
     nameLabel->setObjectName("aeriaSourceName");
@@ -352,22 +355,15 @@ void SourcesListWidget::PopulateAddMenu(QMenu* menu) {
         bfree(sceneNames);
     }
 
-    // 4. Canvas
-    auto* canvasSub = menu->addMenu("Canvas");
-    const auto& config = DisplayModel::Instance().GetConfig();
-    for (const auto& c : config.canvases) {
-        if (c.id != canvas->id) {
-            canvasSub->addAction(QString::fromStdString(c.name), [this, cid = canvas->id, targetId = c.id, targetName = c.name]() {
-                DisplayModel::Instance().AddSource(cid, SourceType::Canvas, targetName, targetId);
-            });
-        }
-    }
-
-    // 5. OBS Source
+    // 4. OBS Source (hide internal Aeria Virtual Canvas source to prevent recursive loops)
     auto* srcSub = menu->addMenu("Source");
     obs_enum_sources([](void* param, obs_source_t* source) -> bool {
         auto* subMenu = static_cast<QMenu*>(param);
         if (source && subMenu) {
+            const char* sid = obs_source_get_id(source);
+            if (sid && std::strcmp(sid, "aeria_advanceddisplay_canvas_source") == 0) {
+                return true;
+            }
             const char* sname = obs_source_get_name(source);
             if (sname && strlen(sname) > 0) {
                 std::string strName = sname;

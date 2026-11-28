@@ -98,14 +98,14 @@ void SourcesSettingsPanel::SetupInputPage() {
     flipLayout->setContentsMargins(0, 0, 0, 0);
     flipLayout->setSpacing(6);
 
-    btnFlipH_ = new QPushButton("⇋ H", flipBox);
+    btnFlipH_ = new QPushButton("Horizontal", flipBox);
     btnFlipH_->setCheckable(true);
     btnFlipH_->setFixedHeight(24);
     btnFlipH_->setCursor(Qt::PointingHandCursor);
     connect(btnFlipH_, &QPushButton::toggled, this, &SourcesSettingsPanel::OnInputValuesChanged);
     flipLayout->addWidget(btnFlipH_);
 
-    btnFlipV_ = new QPushButton("⇅ V", flipBox);
+    btnFlipV_ = new QPushButton("Vertical", flipBox);
     btnFlipV_->setCheckable(true);
     btnFlipV_->setFixedHeight(24);
     btnFlipV_->setCursor(Qt::PointingHandCursor);

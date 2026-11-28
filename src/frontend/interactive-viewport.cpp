@@ -1365,18 +1365,6 @@ void InteractiveViewport::keyPressEvent(QKeyEvent* event) {
     const auto& selIds = DisplayModel::Instance().GetSelectedSourceIds();
     bool ctrl = (event->modifiers() & Qt::ControlModifier);
 
-    if (ctrl && event->key() == Qt::Key_Z) {
-        if (event->modifiers() & Qt::ShiftModifier) DisplayModel::Instance().Redo();
-        else DisplayModel::Instance().Undo();
-        event->accept();
-        return;
-    }
-    if (ctrl && event->key() == Qt::Key_Y) {
-        DisplayModel::Instance().Redo();
-        event->accept();
-        return;
-    }
-
     if (canvas) {
         if (ctrl && event->key() == Qt::Key_V && DisplayModel::Instance().HasCopiedSource()) {
             DisplayModel::Instance().PasteSource(canvas->id);
@@ -1531,6 +1519,7 @@ void InteractiveViewport::mousePressEvent(QMouseEvent* event) {
     marquee_additive_ = false;
     marquee_toggle_ = false;
     pending_click_deselect_id_.clear();
+    pending_click_switch_id_.clear();
     pending_click_deselect_corner_ = -1;
     pending_click_deselect_grid_ = -1;
     orig_multi_inputs_.clear();
@@ -1622,7 +1611,7 @@ void InteractiveViewport::mousePressEvent(QMouseEvent* event) {
         auto frames = canvas->GetFrames();
         for (auto it = frames.rbegin(); it != frames.rend(); ++it) {
             auto* f = *it;
-            if (!f || !f->visible) continue;
+            if (!f || !f->visible || f->locked) continue;
             if (QRectF(f->input.x, f->input.y, f->input.width, f->input.height).contains(drag_start_canvas_)) {
                 hitSrc = f;
                 break;
@@ -1632,13 +1621,56 @@ void InteractiveViewport::mousePressEvent(QMouseEvent* event) {
             auto inputs = canvas->GetInputSources();
             for (auto it = inputs.rbegin(); it != inputs.rend(); ++it) {
                 auto* in = *it;
-                if (!in || !in->visible) continue;
+                if (!in || !in->visible || in->locked) continue;
                 QPointF local = CanvasToLocalInput(in->input, drag_start_canvas_);
                 QRectF localRect(-in->input.width * 0.5f, -in->input.height * 0.5f,
                                  in->input.width, in->input.height);
                 if (localRect.contains(local)) {
                     hitSrc = in;
                     break;
+                }
+            }
+        }
+
+        // OBS-style layer preservation: if cursor is inside an already-selected unlocked object,
+        // dragging moves the selected object(s) rather than stealing focus to an overlapping upper layer.
+        if (!(shiftDown || ctrlDown) && !selIds.empty()) {
+            auto inputContains = [&](const CanvasSource& s) -> bool {
+                if (!s.visible || s.locked) return false;
+                if (IsFrameType(s.type)) {
+                    return QRectF(s.input.x, s.input.y, s.input.width, s.input.height).contains(drag_start_canvas_);
+                }
+                QPointF local = CanvasToLocalInput(s.input, drag_start_canvas_);
+                return QRectF(-s.input.width * 0.5f, -s.input.height * 0.5f,
+                              s.input.width, s.input.height).contains(local);
+            };
+            bool cursorInsideSelected = false;
+            for (const auto& s : canvas->sources) {
+                if (IsIdInList(selIds, s.id) && inputContains(s)) {
+                    cursorInsideSelected = true;
+                    break;
+                }
+            }
+            if (cursorInsideSelected) {
+                if (selIds.size() > 1) {
+                    bool dummyRot = false;
+                    ComputeInputGroupBBox(*canvas, selIds, true, orig_group_bbox_, dummyRot);
+                    snapshotMultiInputs(selIds);
+                    if (!orig_multi_inputs_.empty()) {
+                        drag_mode_ = DragMode::MoveSource;
+                        if (hitSrc) {
+                            if (IsIdInList(selIds, hitSrc->id)) pending_click_deselect_id_ = hitSrc->id;
+                            else pending_click_switch_id_ = hitSrc->id;
+                        }
+                        return;
+                    }
+                } else if (selSrc && !selSrc->locked) {
+                    drag_mode_ = DragMode::MoveSource;
+                    orig_input_ = selSrc->input;
+                    if (hitSrc && hitSrc->id != selSrc->id) {
+                        pending_click_switch_id_ = hitSrc->id;
+                    }
+                    return;
                 }
             }
         }
@@ -1825,10 +1857,44 @@ void InteractiveViewport::mousePressEvent(QMouseEvent* event) {
         auto frames = canvas->GetFrames();
         for (auto it = frames.rbegin(); it != frames.rend(); ++it) {
             auto* f = *it;
-            if (!f || !f->visible) continue;
+            if (!f || !f->visible || f->locked) continue;
             if (FrameOutputPolygon(f->output).containsPoint(drag_start_canvas_, Qt::OddEvenFill)) {
                 hitFrame = f;
                 break;
+            }
+        }
+
+        // OBS-style layer preservation in Canvas Output Transform mode
+        if (!(shiftDown || ctrlDown) && !selIds.empty() && mode == OutputEditMode::Transform) {
+            bool cursorInsideSelected = false;
+            for (const auto& s : canvas->sources) {
+                if (s.visible && !s.locked && IsFrameType(s.type) && IsIdInList(selIds, s.id)) {
+                    if (FrameOutputPolygon(s.output).containsPoint(drag_start_canvas_, Qt::OddEvenFill)) {
+                        cursorInsideSelected = true;
+                        break;
+                    }
+                }
+            }
+            if (cursorInsideSelected) {
+                if (selIds.size() > 1) {
+                    ComputeOutputGroupBBox(*canvas, selIds, true, orig_group_bbox_);
+                    snapshotMultiOutputs(selIds);
+                    if (!orig_multi_outputs_.empty()) {
+                        drag_mode_ = DragMode::MoveSource;
+                        if (hitFrame) {
+                            if (IsIdInList(selIds, hitFrame->id)) pending_click_deselect_id_ = hitFrame->id;
+                            else pending_click_switch_id_ = hitFrame->id;
+                        }
+                        return;
+                    }
+                } else if (selSrc && IsFrameType(selSrc->type) && !selSrc->locked) {
+                    drag_mode_ = DragMode::MoveSource;
+                    orig_output_ = selSrc->output;
+                    if (hitFrame && hitFrame->id != selSrc->id) {
+                        pending_click_switch_id_ = hitFrame->id;
+                    }
+                    return;
+                }
             }
         }
 
@@ -2024,7 +2090,7 @@ void InteractiveViewport::mouseMoveEvent(QMouseEvent* event) {
         QPolygonF marqueePoly(marquee_rect_canvas_);
         if (activeTab == CanvasViewTab::Input) {
             for (const auto& s : canvas->sources) {
-                if (!s.visible) continue;
+                if (!s.visible || s.locked) continue;
                 bool hit = IsFrameType(s.type)
                     ? QRectF(s.input.x, s.input.y, s.input.width, s.input.height).intersects(marquee_rect_canvas_)
                     : InputSourcePolygon(s.input).intersects(marqueePoly);
@@ -2032,7 +2098,7 @@ void InteractiveViewport::mouseMoveEvent(QMouseEvent* event) {
             }
         } else {
             for (const auto& s : canvas->sources) {
-                if (!s.visible || !IsFrameType(s.type)) continue;
+                if (!s.visible || s.locked || !IsFrameType(s.type)) continue;
                 if (FrameOutputPolygon(s.output).intersects(marqueePoly)) {
                     hitIds.push_back(s.id);
                 }
@@ -2773,7 +2839,9 @@ void InteractiveViewport::mouseMoveEvent(QMouseEvent* event) {
 
 void InteractiveViewport::mouseReleaseEvent(QMouseEvent*) {
     if (!drag_moved_) {
-        if (!pending_click_deselect_id_.empty()) {
+        if (!pending_click_switch_id_.empty()) {
+            DisplayModel::Instance().SelectSource(pending_click_switch_id_);
+        } else if (!pending_click_deselect_id_.empty()) {
             DisplayModel::Instance().SelectSource(pending_click_deselect_id_);
         } else if (pending_click_deselect_corner_ >= 0) {
             selected_corner_indices_.clear();
@@ -2797,7 +2865,7 @@ void InteractiveViewport::mouseReleaseEvent(QMouseEvent*) {
             QPolygonF marqueePoly(marquee_rect_canvas_);
             std::vector<std::string> hitFrames;
             for (const auto& s : canvas->sources) {
-                if (s.visible && IsFrameType(s.type) && FrameOutputPolygon(s.output).intersects(marqueePoly)) {
+                if (s.visible && !s.locked && IsFrameType(s.type) && FrameOutputPolygon(s.output).intersects(marqueePoly)) {
                     hitFrames.push_back(s.id);
                 }
             }
@@ -2819,6 +2887,8 @@ void InteractiveViewport::mouseReleaseEvent(QMouseEvent*) {
     drag_undo_pushed_ = false;
     drag_moved_ = false;
     pending_click_deselect_id_.clear();
+    pending_click_switch_id_.clear();
+    pending_click_switch_id_.clear();
     pending_click_deselect_corner_ = -1;
     pending_click_deselect_grid_ = -1;
     orig_multi_inputs_.clear();
@@ -2850,7 +2920,7 @@ void InteractiveViewport::contextMenuEvent(QContextMenuEvent* event) {
         auto frames = canvas->GetFrames();
         for (auto it = frames.rbegin(); it != frames.rend(); ++it) {
             auto* f = *it;
-            if (!f || !f->visible) continue;
+            if (!f || !f->visible || f->locked) continue;
             if (QRectF(f->input.x, f->input.y, f->input.width, f->input.height).contains(canvasPt)) {
                 selectHitOrPreserve(f->id);
                 selectedUnderCursor = true;
@@ -2861,7 +2931,7 @@ void InteractiveViewport::contextMenuEvent(QContextMenuEvent* event) {
             auto inputs = canvas->GetInputSources();
             for (auto it = inputs.rbegin(); it != inputs.rend(); ++it) {
                 auto* in = *it;
-                if (!in || !in->visible) continue;
+                if (!in || !in->visible || in->locked) continue;
                 QPointF local = CanvasToLocalInput(in->input, canvasPt);
                 if (QRectF(-in->input.width * 0.5f, -in->input.height * 0.5f, in->input.width, in->input.height).contains(local)) {
                     selectHitOrPreserve(in->id);
@@ -2873,7 +2943,7 @@ void InteractiveViewport::contextMenuEvent(QContextMenuEvent* event) {
         auto frames = canvas->GetFrames();
         for (auto it = frames.rbegin(); it != frames.rend(); ++it) {
             auto* f = *it;
-            if (!f || !f->visible) continue;
+            if (!f || !f->visible || f->locked) continue;
             if (FrameOutputPolygon(f->output).containsPoint(canvasPt, Qt::OddEvenFill)) {
                 selectHitOrPreserve(f->id);
                 break;

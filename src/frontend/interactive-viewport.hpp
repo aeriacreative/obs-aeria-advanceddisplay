@@ -177,6 +177,7 @@ private:
     std::set<int> marquee_orig_grid_;
 
     std::string pending_click_deselect_id_;
+    std::string pending_click_switch_id_;
     int pending_click_deselect_corner_ = -1;
     int pending_click_deselect_grid_ = -1;
 

@@ -60,7 +60,7 @@ void CanvasSettingsPanel::SetupUI() {
     spinWidth_ = new QSpinBox(sizeWidget);
     spinWidth_->setRange(100, 16384);
     spinWidth_->setValue(1920);
-    spinWidth_->setSuffix(" px W");
+    spinWidth_->setSuffix(" px");
     spinWidth_->setFixedHeight(24);
     spinWidth_->setMinimumWidth(92);
     connect(spinWidth_, QOverload<int>::of(&QSpinBox::valueChanged), this, &CanvasSettingsPanel::OnCustomSizeChanged);
@@ -69,7 +69,7 @@ void CanvasSettingsPanel::SetupUI() {
     spinHeight_ = new QSpinBox(sizeWidget);
     spinHeight_->setRange(100, 16384);
     spinHeight_->setValue(1080);
-    spinHeight_->setSuffix(" px H");
+    spinHeight_->setSuffix(" px");
     spinHeight_->setFixedHeight(24);
     spinHeight_->setMinimumWidth(92);
     connect(spinHeight_, QOverload<int>::of(&QSpinBox::valueChanged), this, &CanvasSettingsPanel::OnCustomSizeChanged);

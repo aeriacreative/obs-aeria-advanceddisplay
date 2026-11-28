@@ -1140,7 +1140,7 @@ technique Draw
 void CanvasSourceObs::RegisterSource() {
     s_canvasSourceInfo.id = "aeria_advanceddisplay_canvas_source";
     s_canvasSourceInfo.type = OBS_SOURCE_TYPE_INPUT;
-    s_canvasSourceInfo.output_flags = OBS_SOURCE_VIDEO | OBS_SOURCE_CUSTOM_DRAW;
+    s_canvasSourceInfo.output_flags = OBS_SOURCE_VIDEO | OBS_SOURCE_CUSTOM_DRAW | OBS_SOURCE_DEPRECATED;
     s_canvasSourceInfo.get_name = CanvasSourceGetName;
     s_canvasSourceInfo.create = CanvasSourceCreate;
     s_canvasSourceInfo.destroy = CanvasSourceDestroy;
