@@ -51,7 +51,7 @@ void SourcesSettingsPanel::SetupUI() {
 static QDoubleSpinBox* CreateCoordSpinBox(QWidget* parent, double minVal = -10000.0, double maxVal = 20000.0) {
     auto* sp = new QDoubleSpinBox(parent);
     sp->setRange(minVal, maxVal);
-    sp->setDecimals(2);
+    sp->setDecimals(0);
     sp->setSingleStep(1.0);
     sp->setFixedHeight(24);
     sp->setMinimumWidth(85);
@@ -87,6 +87,8 @@ void SourcesSettingsPanel::SetupInputPage() {
     addRow(8, "Rotation:", spinInRotation_, -360.0);
     spinInRotation_->setRange(-360.0, 360.0);
     spinInRotation_->setSuffix("°");
+    spinInRotation_->setDecimals(2);
+    spinInRotation_->setSingleStep(0.1);
 
     // Flip Buttons
     auto* lblFlip = new QLabel("Flip:", inputPage_);
@@ -246,6 +248,16 @@ void SourcesSettingsPanel::SetupOutputPage() {
     addTrRow(6, "Rotation:", spinOutRotation_);
     spinOutRotation_->setRange(-360.0, 360.0);
     spinOutRotation_->setSuffix("°");
+
+    // Scale and Rotation keep decimals (they are ratios/degrees, not pixel integers)
+    spinOutScaleX_->setDecimals(2);
+    spinOutScaleX_->setSingleStep(0.01);
+    spinOutScaleX_->setRange(-100.0, 100.0);
+    spinOutScaleY_->setDecimals(2);
+    spinOutScaleY_->setSingleStep(0.01);
+    spinOutScaleY_->setRange(-100.0, 100.0);
+    spinOutRotation_->setDecimals(2);
+    spinOutRotation_->setSingleStep(0.1);
 
     layout->addLayout(trGrid);
     layout->addStretch(1);
@@ -425,12 +437,25 @@ void SourcesSettingsPanel::OnSubdivChanged() {
     auto* canvas = DisplayModel::Instance().GetActiveCanvas();
     if (!src || !canvas || src->locked) return;
 
-    int sx = spinSubdivX_->value();
-    int sy = spinSubdivY_->value();
-    src->output.subdivisionX = sx;
-    src->output.subdivisionY = sy;
-    src->output.subdivision  = sx; // legacy compat
-    src->output.RebuildGridPoints();
+    int newSx = spinSubdivX_->value();
+    int newSy = spinSubdivY_->value();
+    int oldSx = src->output.subdivisionX;
+    int oldSy = src->output.subdivisionY;
+
+    // Arrow-key increment (delta<=1 on each axis): preserve grid via interpolation.
+    // Manual type jump (delta>1): full reset from 4 corners.
+    int deltaSx = std::abs(newSx - oldSx);
+    int deltaSy = std::abs(newSy - oldSy);
+    bool isIncremental = (deltaSx + deltaSy > 0) && (deltaSx <= 1) && (deltaSy <= 1);
+
+    if (isIncremental && src->output.TryInterpolateGridTo(newSx, newSy)) {
+        // Grid interpolated — no reset needed
+    } else {
+        src->output.subdivisionX = newSx;
+        src->output.subdivisionY = newSy;
+        src->output.subdivision  = newSx;
+        src->output.RebuildGridPoints();
+    }
     DisplayModel::Instance().UpdateSourceOutput(canvas->id, src->id, src->output);
 }
 void SourcesSettingsPanel::OnResetPerspective() {

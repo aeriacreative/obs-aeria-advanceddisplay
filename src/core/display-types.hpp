@@ -159,6 +159,58 @@ struct OutputTransform {
             }
         }
     }
+
+    // Interpolate existing grid into a new subdivision size (arrow-key increment).
+    // Returns false if grid is uninitialized; caller should RebuildGridPoints() then.
+    bool TryInterpolateGridTo(int newSx, int newSy) {
+        if (newSx < 1) newSx = 1;
+        if (newSy < 1) newSy = 1;
+        int oldSx = subdivisionX < 1 ? 1 : subdivisionX;
+        int oldSy = subdivisionY < 1 ? 1 : subdivisionY;
+        int oldColPts = oldSx + 1;
+        int oldRowPts = oldSy + 1;
+        if (static_cast<int>(grid_points.size()) != oldColPts * oldRowPts)
+            return false;
+
+        int newColPts = newSx + 1;
+        int newRowPts = newSy + 1;
+        std::vector<Point2D> newGrid;
+        newGrid.reserve(newColPts * newRowPts);
+
+        for (int row = 0; row < newRowPts; ++row) {
+            float v       = (newSy > 0) ? static_cast<float>(row) / newSy : 0.0f;
+            float oldRowF = v * static_cast<float>(oldSy);
+            int   r0      = std::max(0, std::min(oldSy, static_cast<int>(std::floor(oldRowF))));
+            int   r1      = std::min(r0 + 1, oldSy);
+            float rv      = oldRowF - static_cast<float>(r0);
+
+            for (int col = 0; col < newColPts; ++col) {
+                float u       = (newSx > 0) ? static_cast<float>(col) / newSx : 0.0f;
+                float oldColF = u * static_cast<float>(oldSx);
+                int   c0      = std::max(0, std::min(oldSx, static_cast<int>(std::floor(oldColF))));
+                int   c1      = std::min(c0 + 1, oldSx);
+                float cu      = oldColF - static_cast<float>(c0);
+
+                const Point2D& p00 = grid_points[r0 * oldColPts + c0];
+                const Point2D& p10 = grid_points[r0 * oldColPts + c1];
+                const Point2D& p01 = grid_points[r1 * oldColPts + c0];
+                const Point2D& p11 = grid_points[r1 * oldColPts + c1];
+
+                Point2D p;
+                p.x = p00.x*(1-cu)*(1-rv) + p10.x*cu*(1-rv)
+                    + p01.x*(1-cu)*rv      + p11.x*cu*rv;
+                p.y = p00.y*(1-cu)*(1-rv) + p10.y*cu*(1-rv)
+                    + p01.y*(1-cu)*rv      + p11.y*cu*rv;
+                newGrid.push_back(p);
+            }
+        }
+
+        grid_points  = std::move(newGrid);
+        subdivisionX = newSx;
+        subdivisionY = newSy;
+        subdivision  = newSx;
+        return true;
+    }
 };
 
 struct CanvasSource {
