@@ -70,18 +70,71 @@ void SourcesSettingsPanel::SetupInputPage() {
 
     auto addRow = [&](int row, const QString& label, QDoubleSpinBox*& sp, double minVal = -10000.0) {
         auto* lbl = new QLabel(label, inputPage_);
-        lbl->setMinimumWidth(82);
+        lbl->setMinimumWidth(90);
         grid->addWidget(lbl, row, 0);
         sp = CreateCoordSpinBox(inputPage_, minVal);
         connect(sp, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, &SourcesSettingsPanel::OnInputValuesChanged);
         grid->addWidget(sp, row, 1);
     };
 
+    // Baris selalu tampil: X, Y, Width, Height
     addRow(0, "X:", spinInX_);
     addRow(1, "Y:", spinInY_);
     addRow(2, "Width:", spinInWidth_, 1.0);
     addRow(3, "Height:", spinInHeight_, 1.0);
-    grid->setRowStretch(4, 1);
+
+    // --- Grup Crop/Rotation/Flip: hanya tampil untuk non-Frame source ---
+    cropRotFlipWidget_ = new QWidget(inputPage_);
+    auto* crfGrid = new QGridLayout(cropRotFlipWidget_);
+    crfGrid->setContentsMargins(0, 0, 0, 0);
+    crfGrid->setHorizontalSpacing(6);
+    crfGrid->setVerticalSpacing(6);
+    crfGrid->setColumnStretch(1, 1);
+
+    auto addCrfRow = [&](int row, const QString& label, QDoubleSpinBox*& sp, double minVal = 0.0) {
+        auto* lbl = new QLabel(label, cropRotFlipWidget_);
+        lbl->setMinimumWidth(90);
+        crfGrid->addWidget(lbl, row, 0);
+        sp = CreateCoordSpinBox(cropRotFlipWidget_, minVal);
+        connect(sp, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, &SourcesSettingsPanel::OnInputValuesChanged);
+        crfGrid->addWidget(sp, row, 1);
+    };
+
+    addCrfRow(0, "Left (Crop):", spinInLeft_, 0.0);
+    addCrfRow(1, "Top (Crop):", spinInTop_, 0.0);
+    addCrfRow(2, "Right (Crop):", spinInRight_, 0.0);
+    addCrfRow(3, "Bottom (Crop):", spinInBottom_, 0.0);
+    addCrfRow(4, "Rotation:", spinInRotation_, -360.0);
+    spinInRotation_->setRange(-360.0, 360.0);
+    spinInRotation_->setSuffix("°");
+    spinInRotation_->setDecimals(2);
+    spinInRotation_->setSingleStep(0.1);
+
+    // Flip Buttons
+    auto* lblFlip = new QLabel("Flip:", cropRotFlipWidget_);
+    lblFlip->setMinimumWidth(90);
+    crfGrid->addWidget(lblFlip, 5, 0);
+    auto* flipBox = new QWidget(cropRotFlipWidget_);
+    auto* flipLayout = new QHBoxLayout(flipBox);
+    flipLayout->setContentsMargins(0, 0, 0, 0);
+    flipLayout->setSpacing(6);
+    btnFlipH_ = new QPushButton("Horizontal", flipBox);
+    btnFlipH_->setCheckable(true);
+    btnFlipH_->setFixedHeight(24);
+    btnFlipH_->setCursor(Qt::PointingHandCursor);
+    connect(btnFlipH_, &QPushButton::toggled, this, &SourcesSettingsPanel::OnInputValuesChanged);
+    flipLayout->addWidget(btnFlipH_);
+    btnFlipV_ = new QPushButton("Vertical", flipBox);
+    btnFlipV_->setCheckable(true);
+    btnFlipV_->setFixedHeight(24);
+    btnFlipV_->setCursor(Qt::PointingHandCursor);
+    connect(btnFlipV_, &QPushButton::toggled, this, &SourcesSettingsPanel::OnInputValuesChanged);
+    flipLayout->addWidget(btnFlipV_);
+    crfGrid->addWidget(flipBox, 5, 1);
+    crfGrid->setRowStretch(6, 1);
+
+    grid->addWidget(cropRotFlipWidget_, 4, 0, 1, 2);
+    grid->setRowStretch(5, 1);
 
     stackWidget_->addWidget(inputPage_);
 }
@@ -298,6 +351,19 @@ void SourcesSettingsPanel::RefreshPanel() {
     spinInWidth_->setValue(src->input.width);
     spinInHeight_->setValue(src->input.height);
 
+    // Tampilkan/sembunyikan grup Crop-Rotation-Flip berdasarkan tipe source
+    bool isFrame = IsFrameType(src->type);
+    cropRotFlipWidget_->setVisible(!isFrame);
+    if (!isFrame) {
+        spinInLeft_->setValue(src->input.crop_left);
+        spinInTop_->setValue(src->input.crop_top);
+        spinInRight_->setValue(src->input.crop_right);
+        spinInBottom_->setValue(src->input.crop_bottom);
+        spinInRotation_->setValue(src->input.rotation);
+        btnFlipH_->setChecked(src->input.flip_h);
+        btnFlipV_->setChecked(src->input.flip_v);
+    }
+
     // Populate Output Values
     OutputEditMode mode = DisplayModel::Instance().GetEditMode();
     btnModeEditPoint_->setChecked(mode == OutputEditMode::EditPoint);
@@ -339,6 +405,17 @@ void SourcesSettingsPanel::OnInputValuesChanged() {
     in.y = static_cast<float>(spinInY_->value());
     in.width = static_cast<float>(spinInWidth_->value());
     in.height = static_cast<float>(spinInHeight_->value());
+
+    // Crop/Rotation/Flip hanya untuk non-Frame source
+    if (!IsFrameType(src->type)) {
+        in.crop_left   = static_cast<float>(spinInLeft_->value());
+        in.crop_top    = static_cast<float>(spinInTop_->value());
+        in.crop_right  = static_cast<float>(spinInRight_->value());
+        in.crop_bottom = static_cast<float>(spinInBottom_->value());
+        in.rotation    = static_cast<float>(spinInRotation_->value());
+        in.flip_h      = btnFlipH_->isChecked();
+        in.flip_v      = btnFlipV_->isChecked();
+    }
 
     DisplayModel::Instance().UpdateSourceInput(canvas->id, src->id, in);
 }

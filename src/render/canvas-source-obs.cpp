@@ -858,9 +858,9 @@ technique Draw
             gs_matrix_translate3f(-src.input.width * 0.5f, -src.input.height * 0.5f, 0.0f);
 
             if (croppedTex) {
-                float scaleX = src.input.width / static_cast<float>(cropTexW);
-                float scaleY = src.input.height / static_cast<float>(cropTexH);
-                gs_matrix_scale3f(scaleX, scaleY, 1.0f);
+                // Crop: render cropped texture stretch-to-fill area input.
+                // Tidak pakai gs_matrix_scale — langsung gambar quad berukuran
+                // input.width x input.height agar memenuhi area secara eksak.
                 gs_effect_t* defaultEffect = obs_get_base_effect(OBS_EFFECT_DEFAULT);
                 if (defaultEffect) {
                     gs_blend_state_push();
@@ -868,7 +868,15 @@ technique Draw
                     gs_eparam_t* imageParam = gs_effect_get_param_by_name(defaultEffect, "image");
                     if (imageParam) gs_effect_set_texture(imageParam, croppedTex);
                     while (gs_effect_loop(defaultEffect, "Draw")) {
-                        gs_draw_sprite(croppedTex, 0, cropTexW, cropTexH);
+                        // Gambar quad dari (0,0) ke (inputW, inputH) — stretch penuh
+                        gs_render_start(false);
+                        gs_texcoord(0.0f, 0.0f, 0); gs_vertex2f(0.0f, 0.0f);
+                        gs_texcoord(1.0f, 0.0f, 0); gs_vertex2f(src.input.width, 0.0f);
+                        gs_texcoord(0.0f, 1.0f, 0); gs_vertex2f(0.0f, src.input.height);
+                        gs_texcoord(1.0f, 0.0f, 0); gs_vertex2f(src.input.width, 0.0f);
+                        gs_texcoord(1.0f, 1.0f, 0); gs_vertex2f(src.input.width, src.input.height);
+                        gs_texcoord(0.0f, 1.0f, 0); gs_vertex2f(0.0f, src.input.height);
+                        gs_render_stop(GS_TRIS);
                     }
                     gs_blend_state_pop();
                 }

@@ -44,6 +44,14 @@ private:
     QDoubleSpinBox* spinInY_ = nullptr;
     QDoubleSpinBox* spinInWidth_ = nullptr;
     QDoubleSpinBox* spinInHeight_ = nullptr;
+    QWidget* cropRotFlipWidget_ = nullptr; // disembunyikan untuk Frame source
+    QDoubleSpinBox* spinInLeft_ = nullptr;
+    QDoubleSpinBox* spinInTop_ = nullptr;
+    QDoubleSpinBox* spinInRight_ = nullptr;
+    QDoubleSpinBox* spinInBottom_ = nullptr;
+    QDoubleSpinBox* spinInRotation_ = nullptr;
+    QPushButton* btnFlipH_ = nullptr;
+    QPushButton* btnFlipV_ = nullptr;
 
     // Output Page Controls
     QWidget* outputPage_ = nullptr;
