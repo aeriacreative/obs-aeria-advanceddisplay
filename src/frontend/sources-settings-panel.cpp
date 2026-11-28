@@ -19,7 +19,7 @@ SourcesSettingsPanel::SourcesSettingsPanel(QWidget* parent) : QWidget(parent) {
 }
 
 void SourcesSettingsPanel::SetupUI() {
-    setMinimumWidth(195); // prevent spinboxes/arrows from being clipped when panel is narrow
+    setMinimumWidth(280); // lock panel minimum so spinboxes/arrows stay readable
     auto* mainLayout = new QVBoxLayout(this);
     mainLayout->setContentsMargins(6, 4, 6, 6);
     mainLayout->setSpacing(6);
@@ -42,6 +42,7 @@ void SourcesSettingsPanel::SetupUI() {
     scrollArea_->viewport()->setAutoFillBackground(false);
 
     stackWidget_ = new QStackedWidget(scrollArea_);
+    stackWidget_->setMinimumWidth(265); // ensures content is not squished when panel is narrow
     SetupInputPage();
     SetupOutputPage();
     scrollArea_->setWidget(stackWidget_);
@@ -441,15 +442,18 @@ void SourcesSettingsPanel::OnSubdivChanged() {
     int newSy = spinSubdivY_->value();
     int oldSx = src->output.subdivisionX;
     int oldSy = src->output.subdivisionY;
+    if (newSx == oldSx && newSy == oldSy) return;
 
-    // Arrow-key increment (delta<=1 on each axis): preserve grid via interpolation.
-    // Manual type jump (delta>1): full reset from 4 corners.
+    // Push undo BEFORE applying so each arrow-key step is independently undoable.
+    DisplayModel::Instance().PushUndoState("Change Subdivision");
+
+    // Arrow-key increment (delta<=1): interpolate. Typed jump (delta>1): full reset.
     int deltaSx = std::abs(newSx - oldSx);
     int deltaSy = std::abs(newSy - oldSy);
     bool isIncremental = (deltaSx + deltaSy > 0) && (deltaSx <= 1) && (deltaSy <= 1);
 
     if (isIncremental && src->output.TryInterpolateGridTo(newSx, newSy)) {
-        // Grid interpolated — no reset needed
+        // Grid interpolated, perspective preserved
     } else {
         src->output.subdivisionX = newSx;
         src->output.subdivisionY = newSy;

@@ -161,7 +161,9 @@ struct OutputTransform {
     }
 
     // Interpolate existing grid into a new subdivision size (arrow-key increment).
-    // Returns false if grid is uninitialized; caller should RebuildGridPoints() then.
+    // Before interpolating, re-syncs grid_points from corners[] when the old grid
+    // is a 1x1 baseline (4 pts) so that perspective corner-drag is preserved.
+    // Returns false if grid size is unexpected; caller should RebuildGridPoints() then.
     bool TryInterpolateGridTo(int newSx, int newSy) {
         if (newSx < 1) newSx = 1;
         if (newSy < 1) newSy = 1;
@@ -169,6 +171,15 @@ struct OutputTransform {
         int oldSy = subdivisionY < 1 ? 1 : subdivisionY;
         int oldColPts = oldSx + 1;
         int oldRowPts = oldSy + 1;
+
+        // If the existing grid is a 1x1 (4 corner points), re-build it from
+        // the current corners[] so any perspective drag is reflected correctly
+        // before we interpolate into the larger grid.
+        if (oldSx == 1 && oldSy == 1) {
+            // Temporarily rebuild to sync grid_points from corners
+            RebuildGridPoints();  // fills 4 pts from corners[]
+        }
+
         if (static_cast<int>(grid_points.size()) != oldColPts * oldRowPts)
             return false;
 
