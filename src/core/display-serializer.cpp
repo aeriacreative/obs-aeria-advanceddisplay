@@ -46,6 +46,21 @@ obs_data_t* DisplaySerializer::SaveToObsData(const DisplayConfig& config) {
             obs_data_set_bool(inData, "flip_v", src.input.flip_v);
             obs_data_set_double(inData, "opacity", src.input.opacity);
             obs_data_set_obj(sData, "input", inData);
+
+            // TestCard settings
+            if (src.type == SourceType::TestCard) {
+                obs_data_t* tcData = obs_data_create();
+                obs_data_set_bool(tcData, "auto_color", src.testcard.auto_color);
+                obs_data_set_int(tcData, "color1", (long long)src.testcard.color1);
+                obs_data_set_int(tcData, "color2", (long long)src.testcard.color2);
+                obs_data_set_int(tcData, "cabinet_w", src.testcard.cabinet_w);
+                obs_data_set_int(tcData, "cabinet_h", src.testcard.cabinet_h);
+                obs_data_set_bool(tcData, "cabinet_custom", src.testcard.cabinet_custom);
+                obs_data_set_bool(tcData, "show_label", src.testcard.show_label);
+                obs_data_set_double(tcData, "label_scale", src.testcard.label_scale);
+                obs_data_set_obj(sData, "testcard", tcData);
+                obs_data_release(tcData);
+            }
             obs_data_release(inData);
 
             // Output transform
@@ -174,6 +189,25 @@ bool DisplaySerializer::LoadFromObsData(DisplayConfig& config, obs_data_t* data)
                         obs_data_release(inData);
                     }
 
+
+                    // TestCard load
+                    if (cs.type == SourceType::TestCard) {
+                        obs_data_t* tcData = obs_data_get_obj(sData, "testcard");
+                        if (tcData) {
+                            cs.testcard.auto_color    = obs_data_get_bool(tcData, "auto_color");
+                            cs.testcard.color1        = (uint32_t)obs_data_get_int(tcData, "color1");
+                            cs.testcard.color2        = (uint32_t)obs_data_get_int(tcData, "color2");
+                            cs.testcard.cabinet_w     = (int)obs_data_get_int(tcData, "cabinet_w");
+                            cs.testcard.cabinet_h     = (int)obs_data_get_int(tcData, "cabinet_h");
+                            cs.testcard.cabinet_custom= obs_data_get_bool(tcData, "cabinet_custom");
+                            cs.testcard.show_label    = obs_data_get_bool(tcData, "show_label");
+                            cs.testcard.label_scale   = (float)obs_data_get_double(tcData, "label_scale");
+                            if (cs.testcard.cabinet_w <= 0) cs.testcard.cabinet_w = 128;
+                            if (cs.testcard.cabinet_h <= 0) cs.testcard.cabinet_h = 128;
+                            if (cs.testcard.label_scale < 0.1f) cs.testcard.label_scale = 1.0f;
+                            obs_data_release(tcData);
+                        }
+                    }
                     obs_data_t* outData = obs_data_get_obj(sData, "output");
                     if (outData) {
                         cs.output.edit_mode = static_cast<OutputEditMode>(obs_data_get_int(outData, "edit_mode"));

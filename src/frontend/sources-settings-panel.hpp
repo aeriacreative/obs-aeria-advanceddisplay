@@ -7,6 +7,9 @@
 #include <QPushButton>
 #include <QScrollArea>
 #include <QStackedWidget>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QSlider>
 #include "style-constants.hpp"
 
 namespace AeriaDisplay {
@@ -27,11 +30,13 @@ private slots:
     void OnSubdivChanged();
     void OnResetPerspective();
     void OnOutputFlipChanged();
+    void OnTestCardChanged();
 
 private:
     void SetupUI();
     void SetupInputPage();
     void SetupOutputPage();
+    void SetupTestCardPage();
 
     QLabel* titleLabel_ = nullptr;
     QLabel* subTitleLabel_ = nullptr;
@@ -81,6 +86,19 @@ private:
     QDoubleSpinBox* spinOutScaleX_ = nullptr;
     QDoubleSpinBox* spinOutScaleY_ = nullptr;
     QDoubleSpinBox* spinOutRotation_ = nullptr;
+
+
+    // TestCard Input Page Controls
+    QWidget* testcardPage_ = nullptr;
+    QCheckBox* chkTcAutoColor_ = nullptr;
+    QPushButton* btnTcColor1_ = nullptr;
+    QSlider* sliderTcColor2_ = nullptr;  // slider kecerahan warna 2
+    QComboBox* cbTcCabinetPreset_ = nullptr;
+    QSpinBox* spinTcCabW_ = nullptr;
+    QSpinBox* spinTcCabH_ = nullptr;
+    QWidget* tcCustomCabWidget_ = nullptr;
+    QCheckBox* chkTcShowLabel_ = nullptr;
+    QSlider* sliderTcLabelScale_ = nullptr;
 
     bool updating_ = false;
 };

@@ -68,6 +68,7 @@ public:
     bool MatchFrameOutputToInput(const std::string& canvasId, const std::string& sourceId);
 
     void UpdateSourceInput(const std::string& canvasId, const std::string& sourceId, const InputTransform& input);
+    void UpdateTestCardSettings(const std::string& canvasId, const std::string& sourceId, const TestCardSettings& tc);
     void UpdateSourceOutput(const std::string& canvasId, const std::string& sourceId, const OutputTransform& output);
     void UpdateSourceInputsBatch(const std::string& canvasId,
                                  const std::vector<std::pair<std::string, InputTransform>>& updates);

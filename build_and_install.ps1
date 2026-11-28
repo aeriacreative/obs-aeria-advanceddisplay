@@ -1,4 +1,4 @@
-﻿# Build and Install Script for aeria-advanceddisplay
+# Build and Install Script for aeria-advanceddisplay
 # Aeria Creative � github.com/aeriacreative | linktr.ee/aeriacreative
 
 $ErrorActionPreference = "Stop"

@@ -28,11 +28,19 @@ enum class SourceType {
     ProgramOut = 1,// OBS Main Program Output (Lower Zone)
     Scene = 2,     // OBS Scene by Name (Lower Zone)
     Canvas = 3,    // Another Virtual Canvas by ID/Name (Lower Zone)
-    ObsSource = 4  // Specific OBS Source by Name (Lower Zone)
+    ObsSource = 4,  // Specific OBS Source by Name (Lower Zone)
+    TestCard = 5     // Procedural Test Card (Lower Zone)
 };
 
 inline bool IsFrameType(SourceType type) {
     return type == SourceType::Frame;
+}
+inline bool IsTestCardType(SourceType type) {
+    return type == SourceType::TestCard;
+}
+
+inline bool IsInputOnlyType(SourceType type) {
+    return !IsFrameType(type) && !IsTestCardType(type);
 }
 
 enum class CanvasViewTab {
@@ -58,6 +66,21 @@ struct InputTransform {
     bool flip_h = false;
     bool flip_v = false;
     float opacity = 1.0f;
+};
+
+
+struct TestCardSettings {
+    // Warna utama (0 = auto dari palette berdasar index source)
+    bool auto_color = true;
+    uint32_t color1 = 0xFF00CC44; // primary (ARGB)
+    uint32_t color2 = 0xFF007722; // secondary / checker
+    // Ukuran kabinet LED (ukuran satu kotak checker) dalam pixel canvas
+    int cabinet_w = 128;
+    int cabinet_h = 128;
+    bool cabinet_custom = false; // false = square (cabinet_w used for both)
+    // Label info di tengah frame
+    bool show_label = true;
+    float label_scale = 1.0f; // 0.5 ~ 2.0
 };
 
 struct OutputTransform {
@@ -235,6 +258,7 @@ struct CanvasSource {
     bool locked = false;
 
     InputTransform input;
+    TestCardSettings testcard;
     OutputTransform output;
 };
 

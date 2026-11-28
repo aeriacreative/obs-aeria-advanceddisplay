@@ -85,6 +85,7 @@ QString SourceTypeBadgeText(SourceType type) {
     case SourceType::Scene:      return "SCN";
     case SourceType::Canvas:     return "CVS";
     case SourceType::ObsSource:  return "SRC";
+    case SourceType::TestCard:  return "TCR";
     }
     return "SRC";
 }
@@ -324,6 +325,11 @@ void SourcesListWidget::PopulateAddMenu(QMenu* menu) {
     });
 
     menu->addSeparator();
+
+    // 1b. TestCard
+    menu->addAction("TestCard", [this, cid = canvas->id]() {
+        DisplayModel::Instance().AddSource(cid, SourceType::TestCard, "TestCard");
+    });
 
     // 2. Program Out
     menu->addAction("Program Out", [this, cid = canvas->id]() {

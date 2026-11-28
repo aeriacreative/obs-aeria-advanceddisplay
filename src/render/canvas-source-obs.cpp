@@ -736,6 +736,162 @@ technique Draw
         return nullptr;
     }
 
+    // =========================================================
+    // TestCard Helpers
+    // =========================================================
+
+    // Auto-color palette (ARGB) - 12 warna berbeda untuk membedakan frame
+    static constexpr uint32_t kTestCardPalette[] = {
+        0xFF00CC44, // hijau
+        0xFFCC0088, // magenta
+        0xFF0088CC, // cyan
+        0xFFCC6600, // orange
+        0xFFCC0000, // merah
+        0xFF44CC00, // lime
+        0xFF0000CC, // biru
+        0xFFCCCC00, // kuning
+        0xFF8800CC, // ungu
+        0xFF00CCCC, // teal
+        0xFFCC4400, // coklat
+        0xFF00CC88, // mint
+    };
+    static constexpr int kTestCardPaletteSize = 12;
+
+    // Hitung warna secondary (lebih gelap 50%)
+    static uint32_t TestCardDarken(uint32_t argb) {
+        uint8_t a = (argb >> 24) & 0xFF;
+        uint8_t r = ((argb >> 16) & 0xFF) / 2;
+        uint8_t g = ((argb >> 8)  & 0xFF) / 2;
+        uint8_t b = ((argb)       & 0xFF) / 2;
+        return ((uint32_t)a << 24) | ((uint32_t)r << 16) | ((uint32_t)g << 8) | b;
+    }
+
+    // Hitung index TestCard source di canvas (untuk auto-color)
+    static int GetTestCardIndex(const std::string& canvasId, const std::string& sourceId) {
+        VirtualCanvas cv;
+        if (!DisplayModel::Instance().GetCanvasSnapshot(canvasId, cv)) return 0;
+        int idx = 0;
+        for (const auto& s : cv.sources) {
+            if (IsTestCardType(s.type)) {
+                if (s.id == sourceId) return idx;
+                ++idx;
+            }
+        }
+        return 0;
+    }
+
+    // Ambil warna1 & warna2 untuk TestCard source ini
+    static void ResolveTestCardColors(const CanvasSource& src, const std::string& canvasId,
+                                      float& r1, float& g1, float& b1,
+                                      float& r2, float& g2, float& b2) {
+        uint32_t c1 = src.testcard.color1;
+        uint32_t c2 = src.testcard.color2;
+        if (src.testcard.auto_color) {
+            int idx = GetTestCardIndex(canvasId, src.id);
+            c1 = kTestCardPalette[idx % kTestCardPaletteSize];
+            c2 = TestCardDarken(c1);
+        }
+        r1 = ((c1 >> 16) & 0xFF) / 255.0f;
+        g1 = ((c1 >>  8) & 0xFF) / 255.0f;
+        b1 = ( c1        & 0xFF) / 255.0f;
+        r2 = ((c2 >> 16) & 0xFF) / 255.0f;
+        g2 = ((c2 >>  8) & 0xFF) / 255.0f;
+        b2 = ( c2        & 0xFF) / 255.0f;
+    }
+
+    // Gambar filled quad solid
+    static void DrawSolidQuad(float x0, float y0, float x1, float y1,
+                              float r, float g, float b, float a = 1.0f) {
+        gs_effect_t* solid = obs_get_base_effect(OBS_EFFECT_SOLID);
+        if (!solid) return;
+        vec4 col; vec4_set(&col, r, g, b, a);
+        gs_effect_set_vec4(gs_effect_get_param_by_name(solid, "color"), &col);
+        while (gs_effect_loop(solid, "Solid")) {
+            gs_render_start(false);
+            gs_vertex2f(x0, y0); gs_vertex2f(x1, y0); gs_vertex2f(x0, y1);
+            gs_vertex2f(x1, y0); gs_vertex2f(x1, y1); gs_vertex2f(x0, y1);
+            gs_render_stop(GS_TRIS);
+        }
+    }
+
+    // Gambar circle outline via line segments
+    static void DrawCircleOutline(float cx, float cy, float radius,
+                                  float r, float g, float b, int segments = 64) {
+        gs_effect_t* solid = obs_get_base_effect(OBS_EFFECT_SOLID);
+        if (!solid) return;
+        vec4 col; vec4_set(&col, r, g, b, 1.0f);
+        gs_effect_set_vec4(gs_effect_get_param_by_name(solid, "color"), &col);
+        while (gs_effect_loop(solid, "Solid")) {
+            gs_render_start(false);
+            for (int i = 0; i <= segments; ++i) {
+                float angle = (float)i / segments * 6.28318530f;
+                gs_vertex2f(cx + radius * cosf(angle), cy + radius * sinf(angle));
+            }
+            gs_render_stop(GS_LINESTRIP);
+        }
+    }
+
+    // Gambar line dari (x0,y0) ke (x1,y1)
+    static void DrawSolidLine(float x0, float y0, float x1, float y1,
+                              float r, float g, float b) {
+        gs_effect_t* solid = obs_get_base_effect(OBS_EFFECT_SOLID);
+        if (!solid) return;
+        vec4 col; vec4_set(&col, r, g, b, 1.0f);
+        gs_effect_set_vec4(gs_effect_get_param_by_name(solid, "color"), &col);
+        while (gs_effect_loop(solid, "Solid")) {
+            gs_render_start(false);
+            gs_vertex2f(x0, y0); gs_vertex2f(x1, y1);
+            gs_render_stop(GS_LINES);
+        }
+    }
+
+    // Render TestCard (dipanggil dari RenderAllSourceLayers)
+    void RenderTestCard(const CanvasSource& src, const std::string& canvasId) {
+        float W = src.input.width;
+        float H = src.input.height;
+        if (W < 1.0f || H < 1.0f) return;
+
+        float r1, g1, b1, r2, g2, b2;
+        ResolveTestCardColors(src, canvasId, r1, g1, b1, r2, g2, b2);
+
+        int cabW = (src.testcard.cabinet_w > 0) ? src.testcard.cabinet_w : 128;
+        int cabH = src.testcard.cabinet_custom
+                   ? ((src.testcard.cabinet_h > 0) ? src.testcard.cabinet_h : 128)
+                   : cabW;
+
+        gs_matrix_push();
+        gs_matrix_translate3f(src.input.x, src.input.y, 0.0f);
+        gs_blend_state_push();
+        gs_reset_blend_state();
+
+        // 1. Checker pattern
+        int cols = (int)std::ceil(W / cabW);
+        int rows = (int)std::ceil(H / cabH);
+        for (int row = 0; row < rows; ++row) {
+            for (int col = 0; col < cols; ++col) {
+                float x0 = col * (float)cabW;
+                float y0 = row * (float)cabH;
+                float x1 = std::min(x0 + (float)cabW, W);
+                float y1 = std::min(y0 + (float)cabH, H);
+                bool even = ((row + col) % 2 == 0);
+                if (even) DrawSolidQuad(x0, y0, x1, y1, r1, g1, b1);
+                else      DrawSolidQuad(x0, y0, x1, y1, r2, g2, b2);
+            }
+        }
+
+        // 2. Diagonal crosshair
+        DrawSolidLine(0.0f, 0.0f, W, H, 1.0f, 1.0f, 1.0f);
+        DrawSolidLine(W, 0.0f, 0.0f, H, 1.0f, 1.0f, 1.0f);
+
+        // 3. Circle di tengah
+        float cx = W * 0.5f;
+        float cy = H * 0.5f;
+        float radius = std::min(W, H) * 0.25f;
+        DrawCircleOutline(cx, cy, radius, 1.0f, 1.0f, 1.0f);
+
+        gs_blend_state_pop();
+        gs_matrix_pop();
+    }
     void RenderInputSourceLayer(const CanvasSource& src, const std::string& ownerCanvasId) {
         if (!src.visible) return;
 
@@ -925,7 +1081,11 @@ technique Draw
                 // Render Lower Zone (Input Sources) from bottom to top
                 auto inputSources = canvas.GetInputSources();
                 for (auto* src : inputSources) {
-                    if (src) RenderInputSourceLayer(*src, canvas.id);
+                    if (!src) continue;
+                    if (IsTestCardType(src->type))
+                        RenderTestCard(*src, canvas.id);
+                    else
+                        RenderInputSourceLayer(*src, canvas.id);
                 }
 
                 gs_blend_state_pop();
