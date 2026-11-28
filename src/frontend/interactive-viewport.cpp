@@ -2102,9 +2102,10 @@ void InteractiveViewport::mouseMoveEvent(QMouseEvent* event) {
                 }
             }
             if (selSrc->output.subdivisionX > 1 || selSrc->output.subdivisionY > 1) {
-                int sub = std::max(selSrc->output.subdivisionX, selSrc->output.subdivisionY);
+                int sxM = std::max(1, selSrc->output.subdivisionX);
+                int syM = std::max(1, selSrc->output.subdivisionY);
                 for (int idx = 0; idx < static_cast<int>(selSrc->output.grid_points.size()); ++idx) {
-                    if (IsGridCornerIndex(idx, sub)) continue;
+                    if (IsGridCornerIndexXY(idx, sxM, syM)) continue; // Fix asymmetric grid
                     QPointF pt(selSrc->output.grid_points[idx].x, selSrc->output.grid_points[idx].y);
                     if (marquee_rect_canvas_.contains(pt)) {
                         if (marquee_toggle_ && marquee_orig_grid_.count(idx)) nextGrid.erase(idx);
@@ -2752,12 +2753,14 @@ void InteractiveViewport::mouseMoveEvent(QMouseEvent* event) {
 
         bool onlyGridPoints = selected_corner_indices_.empty() && !selected_grid_indices_.empty();
         if (onlyGridPoints && (subX > 1 || subY > 1) && shiftDown) {
-            // Constrain movement along perspective edge axes defined by the 4 main corner points
+            // Shift+drag: titik bergerak mengikuti bilinear iso-line perspektif
+            // (bukan parallel shift, tapi geser sepanjang garis kurva perspektif).
             QPointF tl(orig_output_.corners[0].x, orig_output_.corners[0].y);
             QPointF tr(orig_output_.corners[1].x, orig_output_.corners[1].y);
             QPointF br(orig_output_.corners[2].x, orig_output_.corners[2].y);
             QPointF bl(orig_output_.corners[3].x, orig_output_.corners[3].y);
 
+            // Hitung anchor UV (titik yang sedang di-drag)
             int anchorIdx = (active_grid_index_ >= 0 && selected_grid_indices_.count(active_grid_index_))
                                 ? active_grid_index_
                                 : *selected_grid_indices_.begin();
@@ -2766,6 +2769,7 @@ void InteractiveViewport::mouseMoveEvent(QMouseEvent* event) {
             double u0 = static_cast<double>(c0) / static_cast<double>(std::max(1, subX));
             double v0 = static_cast<double>(r0) / static_cast<double>(std::max(1, subY));
 
+            // Tangent direction di anchor untuk menentukan axis dominan
             QPointF dirU0 = (tr - tl) * (1.0 - v0) + (br - bl) * v0;
             QPointF dirV0 = (bl - tl) * (1.0 - u0) + (br - tr) * u0;
             double lenU0 = std::hypot(dirU0.x(), dirU0.y());
@@ -2777,27 +2781,67 @@ void InteractiveViewport::mouseMoveEvent(QMouseEvent* event) {
             double projV = QPointF::dotProduct(delta, unitV0);
             bool lockHorizontal = (std::fabs(projU) >= std::fabs(projV));
 
+            // t: fraksi pergeseran UV (normalized 0-1 relatif terhadap total edge)
+            // lockHorizontal: geser sepanjang u-axis (baris tetap, kolom bergerak)
+            // !lockHorizontal: geser sepanjang v-axis (kolom tetap, baris bergerak)
             if (lockHorizontal) {
-                double t = (lenU0 > 1.0) ? (projU / lenU0) : (projU / 100.0);
+                // t = delta UV dalam u-direction pada baris anchor
+                double lenUAnchor = std::hypot(dirU0.x(), dirU0.y());
+                double t = (lenUAnchor > 1.0) ? (projU / lenUAnchor) : (projU / 100.0);
+                // u baru anchor setelah geser
+                double uAnchorNew = std::clamp(u0 + t, 0.0, 1.0);
+                double uDelta = uAnchorNew - u0;
                 for (int idx : selected_grid_indices_) {
                     if (idx < 0 || idx >= static_cast<int>(updated.grid_points.size())) continue;
                     int r = idx / colPts;
+                    int c = idx % colPts;
                     double vk = static_cast<double>(r) / static_cast<double>(std::max(1, subY));
-                    QPointF dirUk = (lenU0 > 1.0) ? ((tr - tl) * (1.0 - vk) + (br - bl) * vk) : QPointF(100.0, 0.0);
-                    QPointF shift = t * dirUk;
-                    updated.grid_points[idx].x = orig_output_.grid_points[idx].x + static_cast<float>(shift.x());
-                    updated.grid_points[idx].y = orig_output_.grid_points[idx].y + static_cast<float>(shift.y());
+                    double uk = static_cast<double>(c) / static_cast<double>(std::max(1, subX));
+                    double ukNew = std::clamp(uk + uDelta, 0.0, 1.0);
+                    // Posisi bilinear di iso-line v=vk, u=ukNew (titik di garis perspektif)
+                    QPointF bilinearPos = tl * (1.0-ukNew) * (1.0-vk)
+                                       + tr *       ukNew  * (1.0-vk)
+                                       + bl * (1.0-ukNew) *       vk
+                                       + br *       ukNew  *       vk;
+                    // Offset warp dari posisi bilinear awal (preserve user deformation)
+                    double ukOrig = static_cast<double>(c) / static_cast<double>(std::max(1, subX));
+                    QPointF bilinearOrig = tl * (1.0-ukOrig) * (1.0-vk)
+                                        + tr *       ukOrig  * (1.0-vk)
+                                        + bl * (1.0-ukOrig) *       vk
+                                        + br *       ukOrig  *       vk;
+                    QPointF warp(orig_output_.grid_points[idx].x - static_cast<float>(bilinearOrig.x()),
+                                 orig_output_.grid_points[idx].y - static_cast<float>(bilinearOrig.y()));
+                    updated.grid_points[idx].x = static_cast<float>(bilinearPos.x()) + warp.x();
+                    updated.grid_points[idx].y = static_cast<float>(bilinearPos.y()) + warp.y();
                 }
             } else {
-                double t = (lenV0 > 1.0) ? (projV / lenV0) : (projV / 100.0);
+                // Geser sepanjang v-axis (kolom tetap, baris bergerak)
+                double lenVAnchor = std::hypot(dirV0.x(), dirV0.y());
+                double t = (lenVAnchor > 1.0) ? (projV / lenVAnchor) : (projV / 100.0);
+                double vAnchorNew = std::clamp(v0 + t, 0.0, 1.0);
+                double vDelta = vAnchorNew - v0;
                 for (int idx : selected_grid_indices_) {
                     if (idx < 0 || idx >= static_cast<int>(updated.grid_points.size())) continue;
+                    int r = idx / colPts;
                     int c = idx % colPts;
                     double uk = static_cast<double>(c) / static_cast<double>(std::max(1, subX));
-                    QPointF dirVk = (lenV0 > 1.0) ? ((bl - tl) * (1.0 - uk) + (br - tr) * uk) : QPointF(0.0, 100.0);
-                    QPointF shift = t * dirVk;
-                    updated.grid_points[idx].x = orig_output_.grid_points[idx].x + static_cast<float>(shift.x());
-                    updated.grid_points[idx].y = orig_output_.grid_points[idx].y + static_cast<float>(shift.y());
+                    double vk = static_cast<double>(r) / static_cast<double>(std::max(1, subY));
+                    double vkNew = std::clamp(vk + vDelta, 0.0, 1.0);
+                    // Posisi bilinear di iso-line u=uk, v=vkNew
+                    QPointF bilinearPos = tl * (1.0-uk) * (1.0-vkNew)
+                                       + tr *       uk  * (1.0-vkNew)
+                                       + bl * (1.0-uk) *       vkNew
+                                       + br *       uk  *       vkNew;
+                    // Offset warp dari posisi bilinear awal (preserve user deformation)
+                    double vkOrig = static_cast<double>(r) / static_cast<double>(std::max(1, subY));
+                    QPointF bilinearOrig = tl * (1.0-uk) * (1.0-vkOrig)
+                                        + tr *       uk  * (1.0-vkOrig)
+                                        + bl * (1.0-uk) *       vkOrig
+                                        + br *       uk  *       vkOrig;
+                    QPointF warp(orig_output_.grid_points[idx].x - static_cast<float>(bilinearOrig.x()),
+                                 orig_output_.grid_points[idx].y - static_cast<float>(bilinearOrig.y()));
+                    updated.grid_points[idx].x = static_cast<float>(bilinearPos.x()) + warp.x();
+                    updated.grid_points[idx].y = static_cast<float>(bilinearPos.y()) + warp.y();
                 }
             }
             DisplayModel::Instance().UpdateSourceOutput(canvas->id, selSrc->id, updated);

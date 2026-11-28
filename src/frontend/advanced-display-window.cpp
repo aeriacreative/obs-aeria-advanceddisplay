@@ -16,6 +16,7 @@
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QAbstractSpinBox>
+#include <QTimer>
 #include <QMenu>
 #include <obs-module.h>
 #include <unordered_set>
@@ -376,21 +377,27 @@ void AdvancedDisplayWindow::OnToggleHandTool() {
 
 void AdvancedDisplayWindow::OnUndo() {
     // Preserve zoom/pan — Undo emits ActiveCanvasChanged which triggers ZoomFit().
+    // Defer restore via QTimer::singleShot(0) so all synchronous signals finish first.
     float savedZoom = viewport_->GetZoom();
     QPointF savedPan = viewport_->GetPanOffset();
     DisplayModel::Instance().Undo();
-    viewport_->SetZoom(savedZoom);
-    viewport_->SetPanOffset(savedPan);
-    viewport_->update();
+    QTimer::singleShot(0, viewport_, [vp = viewport_, z = savedZoom, p = savedPan]() {
+        vp->SetZoom(z);
+        vp->SetPanOffset(p);
+        vp->update();
+    });
 }
 
 void AdvancedDisplayWindow::OnRedo() {
+    // Preserve zoom/pan — deferred to avoid blank flash from ZoomFit() signal.
     float savedZoom = viewport_->GetZoom();
     QPointF savedPan = viewport_->GetPanOffset();
     DisplayModel::Instance().Redo();
-    viewport_->SetZoom(savedZoom);
-    viewport_->SetPanOffset(savedPan);
-    viewport_->update();
+    QTimer::singleShot(0, viewport_, [vp = viewport_, z = savedZoom, p = savedPan]() {
+        vp->SetZoom(z);
+        vp->SetPanOffset(p);
+        vp->update();
+    });
 }
 
 void AdvancedDisplayWindow::OnConfigMenu() {
