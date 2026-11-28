@@ -30,6 +30,8 @@ public:
 
     void SetZoom(float zoom);
     float GetZoom() const { return zoom_; }
+    QPointF GetPanOffset() const { return pan_offset_; }
+    void SetPanOffset(const QPointF& pan) { pan_offset_ = pan; }
     void ZoomFit();
     void SetPresetScale(const QString& preset);
 
@@ -136,7 +138,7 @@ private:
     HandleType HitTestHandles(const QRectF& rect, const QPointF& canvasPos, float handleSize, bool allowRotate = false) const;
     HandleType HitTestInputHandles(const InputTransform& t, const QPointF& canvasPos, float handleSize, bool allowRotate) const;
     int HitTestCorners(const Point2D corners[4], const QPointF& canvasPos, float handleRadius) const;
-    int HitTestGridPoints(const std::vector<Point2D>& pts, int subdivision, const QPointF& canvasPos, float handleRadius) const;
+    int HitTestGridPoints(const std::vector<Point2D>& pts, int sx, int sy, const QPointF& canvasPos, float handleRadius) const;
 
     obs_display_t* display_ = nullptr;
     bool destroying_ = false;

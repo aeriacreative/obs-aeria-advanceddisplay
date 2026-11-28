@@ -375,11 +375,22 @@ void AdvancedDisplayWindow::OnToggleHandTool() {
 }
 
 void AdvancedDisplayWindow::OnUndo() {
+    // Preserve zoom/pan — Undo emits ActiveCanvasChanged which triggers ZoomFit().
+    float savedZoom = viewport_->GetZoom();
+    QPointF savedPan = viewport_->GetPanOffset();
     DisplayModel::Instance().Undo();
+    viewport_->SetZoom(savedZoom);
+    viewport_->SetPanOffset(savedPan);
+    viewport_->update();
 }
 
 void AdvancedDisplayWindow::OnRedo() {
+    float savedZoom = viewport_->GetZoom();
+    QPointF savedPan = viewport_->GetPanOffset();
     DisplayModel::Instance().Redo();
+    viewport_->SetZoom(savedZoom);
+    viewport_->SetPanOffset(savedPan);
+    viewport_->update();
 }
 
 void AdvancedDisplayWindow::OnConfigMenu() {

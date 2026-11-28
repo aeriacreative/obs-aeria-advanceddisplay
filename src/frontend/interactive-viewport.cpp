@@ -1347,12 +1347,13 @@ int InteractiveViewport::HitTestCorners(const Point2D corners[4], const QPointF&
 }
 
 int InteractiveViewport::HitTestGridPoints(
-    const std::vector<Point2D>& pts, int subdivision, const QPointF& canvasPos, float handleRadius) const
+    const std::vector<Point2D>& pts, int sx, int sy, const QPointF& canvasPos, float handleRadius) const
 {
     float r = handleRadius / std::max(0.1f, zoom_);
     float r2 = r * r;
     for (int i = 0; i < static_cast<int>(pts.size()); ++i) {
-        if (IsGridCornerIndex(i, subdivision)) continue;
+        // IsGridCornerIndexXY handles asymmetric grids (1x2, 2x1, 3x1 etc.) correctly.
+        if (IsGridCornerIndexXY(i, sx, sy)) continue;
         float dx = pts[i].x - static_cast<float>(canvasPos.x());
         float dy = pts[i].y - static_cast<float>(canvasPos.y());
         if (dx * dx + dy * dy <= r2) {
@@ -1794,7 +1795,7 @@ void InteractiveViewport::mousePressEvent(QMouseEvent* event) {
                 }
 
                 if (selSrc->output.subdivisionX > 1 || selSrc->output.subdivisionY > 1) {
-                    int gIdx = HitTestGridPoints(selSrc->output.grid_points, selSrc->output.subdivision, drag_start_canvas_, 14.0f);
+                    int gIdx = HitTestGridPoints(selSrc->output.grid_points, selSrc->output.subdivisionX, selSrc->output.subdivisionY, drag_start_canvas_, 14.0f);
                     if (gIdx >= 0) {
                         if (shiftDown || ctrlDown) {
                             if (selected_grid_indices_.count(gIdx)) {
@@ -2066,7 +2067,7 @@ void InteractiveViewport::mouseMoveEvent(QMouseEvent* event) {
                         setCursor(Qt::CrossCursor);
                         handleHovered = true;
                     } else if ((selSrc->output.subdivisionX > 1 || selSrc->output.subdivisionY > 1) &&
-                               HitTestGridPoints(selSrc->output.grid_points, selSrc->output.subdivision, currentCanvas, 14.0f) >= 0) {
+                               HitTestGridPoints(selSrc->output.grid_points, selSrc->output.subdivisionX, selSrc->output.subdivisionY, currentCanvas, 14.0f) >= 0) {
                         setCursor(Qt::CrossCursor);
                         handleHovered = true;
                     }
@@ -2953,7 +2954,7 @@ void InteractiveViewport::mouseDoubleClickEvent(QMouseEvent* event) {
     int sy = std::max(1, selSrc->output.subdivisionY);
     if (sx <= 1 && sy <= 1) return; // no interior mesh points
 
-    int gIdx = HitTestGridPoints(selSrc->output.grid_points, selSrc->output.subdivision, canvasPt, 14.0f);
+    int gIdx = HitTestGridPoints(selSrc->output.grid_points, selSrc->output.subdivisionX, selSrc->output.subdivisionY, canvasPt, 14.0f);
     if (gIdx < 0) return;
 
     // Compute the bilinear "home" position for this grid point from the 4 corners.
