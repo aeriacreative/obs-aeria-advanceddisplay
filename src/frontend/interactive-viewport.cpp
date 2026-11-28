@@ -1794,7 +1794,7 @@ void InteractiveViewport::mousePressEvent(QMouseEvent* event) {
                 }
 
                 if (selSrc->output.subdivisionX > 1 || selSrc->output.subdivisionY > 1) {
-                    int gIdx = HitTestGridPoints(selSrc->output.grid_points, selSrc->output.subdivision, drag_start_canvas_, 11.0f);
+                    int gIdx = HitTestGridPoints(selSrc->output.grid_points, selSrc->output.subdivision, drag_start_canvas_, 14.0f);
                     if (gIdx >= 0) {
                         if (shiftDown || ctrlDown) {
                             if (selected_grid_indices_.count(gIdx)) {
@@ -1817,6 +1817,10 @@ void InteractiveViewport::mousePressEvent(QMouseEvent* event) {
                         active_grid_index_ = gIdx;
                         active_pin_index_ = -1;
                         orig_output_ = selSrc->output;
+                        // Push undo immediately at press so EVERY grid-point drag is recorded
+                        // as its own undo step (not only on release).
+                        DisplayModel::Instance().PushUndoState("Move Mesh Point");
+                        drag_undo_pushed_ = true;
                         SyncRenderState();
                         return;
                     }
@@ -2062,7 +2066,7 @@ void InteractiveViewport::mouseMoveEvent(QMouseEvent* event) {
                         setCursor(Qt::CrossCursor);
                         handleHovered = true;
                     } else if ((selSrc->output.subdivisionX > 1 || selSrc->output.subdivisionY > 1) &&
-                               HitTestGridPoints(selSrc->output.grid_points, selSrc->output.subdivision, currentCanvas, 11.0f) >= 0) {
+                               HitTestGridPoints(selSrc->output.grid_points, selSrc->output.subdivision, currentCanvas, 14.0f) >= 0) {
                         setCursor(Qt::CrossCursor);
                         handleHovered = true;
                     }
@@ -2931,6 +2935,49 @@ void InteractiveViewport::mouseReleaseEvent(QMouseEvent*) {
     active_snap_y_.clear();
     setCursor((is_space_down_ || is_hand_tool_mode_) ? Qt::OpenHandCursor : Qt::ArrowCursor);
     SyncRenderState();
+}
+
+void InteractiveViewport::mouseDoubleClickEvent(QMouseEvent* event) {
+    if (event->button() != Qt::LeftButton) return;
+
+    auto* canvas = DisplayModel::Instance().GetActiveCanvas();
+    auto* selSrc = DisplayModel::Instance().GetSelectedSource();
+    if (!canvas || !selSrc || selSrc->locked) return;
+    if (DisplayModel::Instance().GetActiveTab() != CanvasViewTab::Output) return;
+    if (DisplayModel::Instance().GetEditMode() != OutputEditMode::EditPoint) return;
+    if (!IsFrameType(selSrc->type)) return;
+
+    // Check if double-click landed on a grid mesh point (not a corner pin).
+    QPointF canvasPt = WidgetToCanvas(QPointF(event->pos()));
+    int sx = std::max(1, selSrc->output.subdivisionX);
+    int sy = std::max(1, selSrc->output.subdivisionY);
+    if (sx <= 1 && sy <= 1) return; // no interior mesh points
+
+    int gIdx = HitTestGridPoints(selSrc->output.grid_points, selSrc->output.subdivision, canvasPt, 14.0f);
+    if (gIdx < 0) return;
+
+    // Compute the bilinear "home" position for this grid point from the 4 corners.
+    int colPts = sx + 1;
+    int row = gIdx / colPts;
+    int col = gIdx % colPts;
+    float u = (sx > 0) ? static_cast<float>(col) / sx : 0.0f;
+    float v = (sy > 0) ? static_cast<float>(row) / sy : 0.0f;
+    const auto& c = selSrc->output.corners;
+    Point2D leftEdge(c[0].x*(1-v) + c[3].x*v, c[0].y*(1-v) + c[3].y*v);
+    Point2D rightEdge(c[1].x*(1-v) + c[2].x*v, c[1].y*(1-v) + c[2].y*v);
+    Point2D homePos(leftEdge.x*(1-u) + rightEdge.x*u, leftEdge.y*(1-u) + rightEdge.y*u);
+
+    // Check if already at home position (avoid unnecessary undo entry).
+    OutputTransform ot = selSrc->output;
+    float dx = ot.grid_points[gIdx].x - homePos.x;
+    float dy = ot.grid_points[gIdx].y - homePos.y;
+    if (dx*dx + dy*dy < 0.01f) return; // already at home
+
+    DisplayModel::Instance().PushUndoState("Reset Mesh Point");
+    ot.grid_points[gIdx] = homePos;
+    DisplayModel::Instance().UpdateSourceOutput(canvas->id, selSrc->id, ot);
+    SyncRenderState();
+    event->accept();
 }
 
 void InteractiveViewport::contextMenuEvent(QContextMenuEvent* event) {
