@@ -255,10 +255,13 @@ bool ProjectorManager::IsWindowProjectorActive(const std::string& canvasId) cons
 }
 
 void ProjectorManager::StartAllConfiguredProjectors() {
-    const auto& config = DisplayModel::Instance().GetConfig();
+    const DisplayConfig config = DisplayModel::Instance().GetConfigCopy();
     for (const auto& canvas : config.canvases) {
         if (canvas.projector_monitor >= 0) {
             StartFullscreenProjector(canvas.id);
+        }
+        if (canvas.window_projector_open) {
+            StartWindowProjector(canvas.id);
         }
     }
 }

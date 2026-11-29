@@ -2,6 +2,7 @@
 #include "style-constants.hpp"
 #include "core/display-model.hpp"
 #include "render/projector-manager.hpp"
+#include <obs-module.h>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QGridLayout>
@@ -23,7 +24,7 @@ void CanvasSettingsPanel::SetupUI() {
     mainLayout->setSpacing(6);
 
     // Title Header
-    titleLabel_ = CreateSectionTitleLabel("Canvas Settings", this);
+    titleLabel_ = CreateSectionTitleLabel(obs_module_text("CanvasSettings"), this);
     mainLayout->addWidget(titleLabel_);
 
     // Subtitle

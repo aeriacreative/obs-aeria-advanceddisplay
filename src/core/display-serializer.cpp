@@ -260,10 +260,20 @@ bool DisplaySerializer::LoadFromObsData(DisplayConfig& config, obs_data_t* data)
                                     obs_data_release(ptData);
                                 }
                             }
-                        } else {
-                            cs.output.RebuildGridPoints();
                         }
                         if (gridArray) obs_data_array_release(gridArray);
+
+                        // T4: keep grid_points consistent with the subdivision so the model
+                        // is always authoritative. Otherwise the renderer repairs only its
+                        // own snapshot copy and the fix never reaches the model/config.
+                        {
+                            int cols = cs.output.subdivisionX < 1 ? 1 : cs.output.subdivisionX;
+                            int rows = cs.output.subdivisionY < 1 ? 1 : cs.output.subdivisionY;
+                            int expected = (cols + 1) * (rows + 1);
+                            if (static_cast<int>(cs.output.grid_points.size()) != expected) {
+                                cs.output.RebuildGridPoints();
+                            }
+                        }
 
                         obs_data_release(outData);
                     }

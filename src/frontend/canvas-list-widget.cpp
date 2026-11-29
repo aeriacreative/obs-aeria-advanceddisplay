@@ -1,5 +1,6 @@
 #include "canvas-list-widget.hpp"
 #include "core/display-model.hpp"
+#include <obs-module.h>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QInputDialog>
@@ -26,7 +27,7 @@ void CanvasListWidget::SetupUI() {
     mainLayout->setSpacing(4);
 
     // Title Header
-    titleLabel_ = CreateSectionTitleLabel("Virtual Canvas", this);
+    titleLabel_ = CreateSectionTitleLabel(obs_module_text("VirtualCanvas"), this);
     mainLayout->addWidget(titleLabel_);
 
     // List Widget (inherits active OBS theme)

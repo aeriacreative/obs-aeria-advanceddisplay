@@ -1,5 +1,6 @@
 #include "sources-list-widget.hpp"
 #include "core/display-model.hpp"
+#include <obs-module.h>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QAbstractItemView>
@@ -180,7 +181,7 @@ void SourcesListWidget::SetupUI() {
     mainLayout->setSpacing(4);
 
     // Title Header
-    titleLabel_ = CreateSectionTitleLabel("Canvas Sources", this);
+    titleLabel_ = CreateSectionTitleLabel(obs_module_text("CanvasSources"), this);
     mainLayout->addWidget(titleLabel_);
 
     // Upper Zone: FRAMES (inherits active OBS theme)

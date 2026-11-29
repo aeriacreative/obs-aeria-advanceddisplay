@@ -1,17 +1,54 @@
 # Build and Install Script for aeria-advanceddisplay
 # Aeria Creative ï¿½ github.com/aeriacreative | linktr.ee/aeriacreative
 
+[CmdletBinding()]
+param(
+    [string]$ObsDir = $env:AERIA_OBS_DIR,
+    [string]$WorkspaceRoot = '',
+    [string]$Version = ''
+)
+
 $ErrorActionPreference = "Stop"
 
 $PluginDir = $PSScriptRoot
-$WorkspaceRoot = "D:\PROJECT\AERIA CREATIVE\OBS PLUGIN BY AERIA CREATIVE"
-$ObsPortableDir = Join-Path $WorkspaceRoot "OBS-Studio-33.0.1-Windows-x64"
-if (-not (Test-Path $ObsPortableDir)) {
-    $DetectedObs = Get-ChildItem -Path $WorkspaceRoot -Directory -Filter "OBS-Studio-*-Windows-x64" -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 1
-    if ($DetectedObs) { $ObsPortableDir = $DetectedObs.FullName }
+if ([string]::IsNullOrWhiteSpace($WorkspaceRoot)) {
+    $WorkspaceRoot = Split-Path -Parent $PluginDir
 }
+
+# Resolve version from buildspec.json when not provided (T9: no hard-coded version)
+if ([string]::IsNullOrWhiteSpace($Version)) {
+    $BuildspecPath = Join-Path $PluginDir "buildspec.json"
+    if (Test-Path $BuildspecPath) {
+        try { $Version = (Get-Content -Raw $BuildspecPath | ConvertFrom-Json).version } catch {}
+    }
+    if ([string]::IsNullOrWhiteSpace($Version)) { $Version = "0.0.0" }
+}
+
+# Resolve OBS portable folder (T9: no hard-coded machine path).
+# Search this folder and its ancestors for a sibling OBS-Studio-*-Windows-x64.
+if ([string]::IsNullOrWhiteSpace($ObsDir)) {
+    $searchRoots = @()
+    if (-not [string]::IsNullOrWhiteSpace($WorkspaceRoot)) { $searchRoots += $WorkspaceRoot }
+    $probe = $PluginDir
+    for ($i = 0; $i -lt 3 -and -not [string]::IsNullOrWhiteSpace($probe); $i++) {
+        if ($searchRoots -notcontains $probe) { $searchRoots += $probe }
+        $probe = Split-Path -Parent $probe
+    }
+
+    foreach ($root in $searchRoots) {
+        $candidate = Join-Path $root "OBS-Studio-33.0.1-Windows-x64"
+        if (Test-Path $candidate) { $ObsDir = $candidate; break }
+    }
+    if ([string]::IsNullOrWhiteSpace($ObsDir)) {
+        foreach ($root in $searchRoots) {
+            $detected = Get-ChildItem -Path $root -Directory -Filter "OBS-Studio-*-Windows-x64" -ErrorAction SilentlyContinue |
+                        Sort-Object Name -Descending | Select-Object -First 1
+            if ($detected) { $ObsDir = $detected.FullName; break }
+        }
+    }
+}
+$ObsPortableDir = $ObsDir
 $DistDir = Join-Path $PluginDir "dist"
-$Version = "0.2.9"
 
 # Locate CMake
 $CMakeExe = "cmake"
@@ -44,6 +81,9 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 # 3. Copy to Portable OBS
+if ([string]::IsNullOrWhiteSpace($ObsPortableDir) -or -not (Test-Path $ObsPortableDir)) {
+    Write-Warning "[3/4] OBS portable not found ('$ObsPortableDir'). Skipping install; ZIP packages will still be created."
+} else {
 Write-Host "[3/4] Installing to Portable OBS Studio..." -ForegroundColor Yellow
 
 $BuiltDll = Join-Path $PluginDir "build_x64\RelWithDebInfo\aeria-advanceddisplay.dll"
@@ -93,6 +133,8 @@ if ($IsObs33OrNewer) {
     if (Test-Path "$DataLocaleDir\*") { Copy-Item "$DataLocaleDir\*" -Destination "$TargetDataDir\locale" -Recurse -Force }
     if (Test-Path "$DataShadersDir\*") { Copy-Item "$DataShadersDir\*" -Destination "$TargetDataDir\shaders" -Recurse -Force }
     Write-Host "  -> Installed Legacy Plugin: $TargetDllDir\aeria-advanceddisplay.dll" -ForegroundColor Green
+}
+
 }
 
 # 4. Create ZIP distribution packages in dist

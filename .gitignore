@@ -48,4 +48,8 @@ AGENT.md
 
 # Local agent/tool config (may contain secrets such as API keys)
 opencode.json
+opencode.jsonc
 opencode.local.json
+opencode.local.jsonc
+.opencode/opencode.json
+.opencode/opencode.jsonc

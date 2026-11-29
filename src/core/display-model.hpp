@@ -20,6 +20,9 @@ public:
     bool LoadFromConfig(const DisplayConfig& config);
     const DisplayConfig& GetConfig() const { return config_; }
     DisplayConfig& GetConfigMutable() { return config_; }
+    // Thread-safe copy of the whole config (locks the model). Use when iterating
+    // canvases from a non-UI thread instead of holding GetConfig()'s reference.
+    DisplayConfig GetConfigCopy() const;
 
     // Canvas management
     VirtualCanvas* GetActiveCanvas();
@@ -120,7 +123,9 @@ private:
     bool is_undoing_redoing_ = false;
     std::optional<VirtualCanvas> copied_canvas_;
     std::optional<CanvasSource> copied_source_;
-    mutable std::mutex config_mutex_;
+    // Recursive: several accessors nest (e.g. GetSelectedSource -> GetActiveCanvas
+    // -> GetCanvasById) while callers may already hold the lock.
+    mutable std::recursive_mutex config_mutex_;
 };
 
 } // namespace AeriaDisplay

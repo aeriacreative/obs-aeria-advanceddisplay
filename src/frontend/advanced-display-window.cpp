@@ -26,7 +26,7 @@ namespace AeriaDisplay {
 AdvancedDisplayWindow::AdvancedDisplayWindow(QWidget* parent)
     : QDialog(parent)
 {
-    setWindowTitle(QString("Advanced Display v%1").arg(PLUGIN_VERSION));
+    setWindowTitle(QString("%1 v%2").arg(obs_module_text("AdvancedDisplay")).arg(PLUGIN_VERSION));
     setWindowFlags(Qt::Window | Qt::WindowTitleHint | Qt::WindowSystemMenuHint | Qt::WindowMinMaxButtonsHint | Qt::WindowCloseButtonHint);
     setSizeGripEnabled(true);
     setMinimumSize(920, 560);
@@ -146,7 +146,7 @@ void AdvancedDisplayWindow::SetupUI() {
     topCenterLayout->setContentsMargins(0, 1, 0, 1);
     topCenterLayout->setSpacing(6);
 
-    btnTabInput_ = new QPushButton("Canvas Input", topCenterBar);
+    btnTabInput_ = new QPushButton(obs_module_text("CanvasInput"), topCenterBar);
     btnTabInput_->setCheckable(true);
     btnTabInput_->setCursor(Qt::PointingHandCursor);
     btnTabInput_->setMinimumWidth(110);
@@ -154,7 +154,7 @@ void AdvancedDisplayWindow::SetupUI() {
     connect(btnTabInput_, &QPushButton::clicked, this, &AdvancedDisplayWindow::OnTabInputClicked);
     topCenterLayout->addWidget(btnTabInput_);
 
-    btnTabOutput_ = new QPushButton("Canvas Output", topCenterBar);
+    btnTabOutput_ = new QPushButton(obs_module_text("CanvasOutput"), topCenterBar);
     btnTabOutput_->setCheckable(true);
     btnTabOutput_->setCursor(Qt::PointingHandCursor);
     btnTabOutput_->setMinimumWidth(110);
@@ -165,14 +165,14 @@ void AdvancedDisplayWindow::SetupUI() {
     topCenterLayout->addStretch(1);
 
     // Right-aligned mode buttons in Canvas Output mode
-    btnModeEditPoint_ = new QPushButton("Edit Point", topCenterBar);
+    btnModeEditPoint_ = new QPushButton(obs_module_text("EditPoint"), topCenterBar);
     btnModeEditPoint_->setCheckable(true);
     btnModeEditPoint_->setCursor(Qt::PointingHandCursor);
     btnModeEditPoint_->setFixedHeight(26);
     connect(btnModeEditPoint_, &QPushButton::clicked, this, &AdvancedDisplayWindow::OnEditPointClicked);
     topCenterLayout->addWidget(btnModeEditPoint_);
 
-    btnModeTransform_ = new QPushButton("Transform", topCenterBar);
+    btnModeTransform_ = new QPushButton(obs_module_text("Transform"), topCenterBar);
     btnModeTransform_->setCheckable(true);
     btnModeTransform_->setCursor(Qt::PointingHandCursor);
     btnModeTransform_->setFixedHeight(26);
@@ -245,20 +245,20 @@ void AdvancedDisplayWindow::SetupUI() {
     bottomToolLayout->addWidget(btnRedo_);
 
     btnConfig_ = new MiniIconButton(MiniIconButton::IconType::Menu, bottomToolBar);
-    btnConfig_->setToolTip("Export / Import Config");
+    btnConfig_->setToolTip(obs_module_text("ConfigButtonTooltip"));
     connect(btnConfig_, &QAbstractButton::clicked, this, &AdvancedDisplayWindow::OnConfigMenu);
     bottomToolLayout->addWidget(btnConfig_);
 
     bottomToolLayout->addStretch(1);
 
     // Cancel & Save & Close
-    btnCancel_ = new QPushButton("Cancel", bottomToolBar);
+    btnCancel_ = new QPushButton(obs_module_text("Cancel"), bottomToolBar);
     btnCancel_->setCursor(Qt::PointingHandCursor);
     btnCancel_->setFixedHeight(26);
     connect(btnCancel_, &QPushButton::clicked, this, &AdvancedDisplayWindow::OnCancel);
     bottomToolLayout->addWidget(btnCancel_);
 
-    btnSaveClose_ = new QPushButton("Save && Close", bottomToolBar);
+    btnSaveClose_ = new QPushButton(obs_module_text("SaveAndClose"), bottomToolBar);
     btnSaveClose_->setCursor(Qt::PointingHandCursor);
     btnSaveClose_->setFixedHeight(26);
     btnSaveClose_->setProperty("class", "button-primary");
@@ -403,36 +403,36 @@ void AdvancedDisplayWindow::OnRedo() {
 void AdvancedDisplayWindow::OnConfigMenu() {
     QMenu menu(this);
 
-    menu.addAction("Export Config...", this, &AdvancedDisplayWindow::OnExportConfig);
-    menu.addAction("Import Config...", this, &AdvancedDisplayWindow::OnImportConfig);
+    menu.addAction(obs_module_text("ExportConfigMenu"), this, &AdvancedDisplayWindow::OnExportConfig);
+    menu.addAction(obs_module_text("ImportConfigMenu"), this, &AdvancedDisplayWindow::OnImportConfig);
 
     menu.exec(btnConfig_->mapToGlobal(QPoint(0, btnConfig_->height())));
 }
 
 void AdvancedDisplayWindow::OnExportConfig() {
-    QString path = QFileDialog::getSaveFileName(this, "Export Advanced Display Config",
+    QString path = QFileDialog::getSaveFileName(this, obs_module_text("ExportConfigDialog"),
                                               "advanced_display_config.json",
                                               "JSON Files (*.json);;All Files (*)");
     if (!path.isEmpty()) {
         if (DisplaySerializer::ExportToFile(DisplayModel::Instance().GetConfig(), path.toStdString())) {
-            QMessageBox::information(this, "Export Config", "Config successfully exported!");
+            QMessageBox::information(this, obs_module_text("ExportConfigTitle"), obs_module_text("ConfigExported"));
         } else {
-            QMessageBox::critical(this, "Export Config", "Failed to export config file.");
+            QMessageBox::critical(this, obs_module_text("ExportConfigTitle"), obs_module_text("ConfigExportFailed"));
         }
     }
 }
 
 void AdvancedDisplayWindow::OnImportConfig() {
-    QString path = QFileDialog::getOpenFileName(this, "Import Advanced Display Config",
+    QString path = QFileDialog::getOpenFileName(this, obs_module_text("ImportConfigDialog"),
                                               "",
                                               "JSON Files (*.json);;All Files (*)");
     if (!path.isEmpty()) {
         DisplayConfig imported;
         if (DisplaySerializer::ImportFromFile(imported, path.toStdString())) {
             DisplayModel::Instance().LoadFromConfig(imported);
-            QMessageBox::information(this, "Import Config", "Config successfully imported!");
+            QMessageBox::information(this, obs_module_text("ImportConfigTitle"), obs_module_text("ConfigImported"));
         } else {
-            QMessageBox::critical(this, "Import Config", "Failed to load config file.");
+            QMessageBox::critical(this, obs_module_text("ImportConfigTitle"), obs_module_text("ConfigImportFailed"));
         }
     }
 }
@@ -457,6 +457,16 @@ void AdvancedDisplayWindow::OnCancel() {
         if (DisplaySerializer::LoadFromJsonString(original, backup_config_json_)) {
             DisplayModel::Instance().LoadFromConfig(original);
         }
+    }
+
+    // T8: OBS may have persisted a mid-edit config through its save callback while
+    // the editor was open, so Cancel would not fully revert on disk. Persist the
+    // restored model here so the saved config matches what the user sees.
+    char* path = obs_module_config_path("config.json");
+    if (path) {
+        std::string configFile = path;
+        bfree(path);
+        DisplaySerializer::ExportToFile(DisplayModel::Instance().GetConfig(), configFile);
     }
 
     VideoFeedCapture::Instance().ReleaseAllActiveSources();

@@ -1,5 +1,6 @@
 #include "sources-settings-panel.hpp"
 #include "core/display-model.hpp"
+#include <obs-module.h>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QGridLayout>
@@ -30,7 +31,7 @@ void SourcesSettingsPanel::SetupUI() {
     mainLayout->setContentsMargins(6, 4, 6, 6);
     mainLayout->setSpacing(6);
 
-    titleLabel_ = CreateSectionTitleLabel("Sources Settings", this);
+    titleLabel_ = CreateSectionTitleLabel(obs_module_text("SourcesSettings"), this);
     mainLayout->addWidget(titleLabel_);
 
     subTitleLabel_ = new QLabel("Settings for Frame 1", this);
@@ -689,6 +690,16 @@ void SourcesSettingsPanel::OnSubdivChanged() {
     int deltaSx = std::abs(newSx - oldSx);
     int deltaSy = std::abs(newSy - oldSy);
     bool isIncremental = (deltaSx + deltaSy > 0) && (deltaSx <= 1) && (deltaSy <= 1);
+
+    // T4: make sure the grid matches the current subdivision before interpolating,
+    // so a stale/foreign grid does not silently force a full grid reset.
+    {
+        int expCols = (oldSx < 1 ? 1 : oldSx) + 1;
+        int expRows = (oldSy < 1 ? 1 : oldSy) + 1;
+        if (static_cast<int>(src->output.grid_points.size()) != expCols * expRows) {
+            src->output.RebuildGridPoints();
+        }
+    }
 
     if (isIncremental && src->output.TryInterpolateGridTo(newSx, newSy)) {
         // Grid interpolated, perspective preserved

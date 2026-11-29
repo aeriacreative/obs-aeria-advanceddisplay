@@ -122,7 +122,7 @@ DisplayModel::DisplayModel(QObject* parent) : QObject(parent) {
 
 void DisplayModel::InitDefault(uint32_t width, uint32_t height) {
     {
-        std::lock_guard<std::mutex> lock(config_mutex_);
+        std::lock_guard<std::recursive_mutex> lock(config_mutex_);
         config_ = DisplaySerializer::CreateDefaultConfig(width, height);
         if (!config_.canvases.empty()) {
             config_.active_canvas_id = config_.canvases[0].id;
@@ -137,7 +137,7 @@ void DisplayModel::InitDefault(uint32_t width, uint32_t height) {
 
 bool DisplayModel::LoadFromConfig(const DisplayConfig& config) {
     {
-        std::lock_guard<std::mutex> lock(config_mutex_);
+        std::lock_guard<std::recursive_mutex> lock(config_mutex_);
         config_ = config;
         if (config_.canvases.empty()) {
             // Keep the model valid when a config/import contains no canvases.
@@ -168,10 +168,12 @@ bool DisplayModel::LoadFromConfig(const DisplayConfig& config) {
 }
 
 VirtualCanvas* DisplayModel::GetActiveCanvas() {
+    std::lock_guard<std::recursive_mutex> lock(config_mutex_);
     return GetCanvasById(config_.active_canvas_id);
 }
 
 const VirtualCanvas* DisplayModel::GetActiveCanvas() const {
+    std::lock_guard<std::recursive_mutex> lock(config_mutex_);
     for (const auto& c : config_.canvases) {
         if (c.id == config_.active_canvas_id) return &c;
     }
@@ -179,14 +181,20 @@ const VirtualCanvas* DisplayModel::GetActiveCanvas() const {
 }
 
 VirtualCanvas* DisplayModel::GetCanvasById(const std::string& id) {
+    std::lock_guard<std::recursive_mutex> lock(config_mutex_);
     for (auto& c : config_.canvases) {
         if (c.id == id) return &c;
     }
     return nullptr;
 }
 
+DisplayConfig DisplayModel::GetConfigCopy() const {
+    std::lock_guard<std::recursive_mutex> lock(config_mutex_);
+    return config_;
+}
+
 bool DisplayModel::GetCanvasSnapshot(const std::string& id, VirtualCanvas& outCanvas) const {
-    std::lock_guard<std::mutex> lock(config_mutex_);
+    std::lock_guard<std::recursive_mutex> lock(config_mutex_);
     for (const auto& c : config_.canvases) {
         if (c.id == id) {
             outCanvas = c;
@@ -197,21 +205,23 @@ bool DisplayModel::GetCanvasSnapshot(const std::string& id, VirtualCanvas& outCa
 }
 
 void DisplayModel::SetActiveCanvas(const std::string& id) {
-    if (config_.active_canvas_id != id && GetCanvasById(id)) {
+    {
+        std::lock_guard<std::recursive_mutex> lock(config_mutex_);
+        if (config_.active_canvas_id == id || !GetCanvasById(id)) return;
         config_.active_canvas_id = id;
         selected_source_id_.clear();
         selected_source_ids_.clear();
-        emit ActiveCanvasChanged(id);
-        emit SourceListChanged();
-        emit SelectedSourceChanged("");
     }
+    emit ActiveCanvasChanged(id);
+    emit SourceListChanged();
+    emit SelectedSourceChanged("");
 }
 
 std::string DisplayModel::AddCanvas(const std::string& name, uint32_t width, uint32_t height) {
     PushUndoState("Add Canvas");
     VirtualCanvas vc;
     {
-        std::lock_guard<std::mutex> lock(config_mutex_);
+        std::lock_guard<std::recursive_mutex> lock(config_mutex_);
         vc.id = NextUniqueCanvasId(config_);
         vc.name = name.empty() ? NextUniqueCanvasName(config_) : name;
         vc.width = width > 0 ? width : 1920;
@@ -233,7 +243,7 @@ bool DisplayModel::RemoveCanvas(const std::string& id) {
     PushUndoState("Remove Canvas");
     bool removed = false;
     {
-        std::lock_guard<std::mutex> lock(config_mutex_);
+        std::lock_guard<std::recursive_mutex> lock(config_mutex_);
         auto it = std::find_if(config_.canvases.begin(), config_.canvases.end(),
                                [&id](const VirtualCanvas& c) { return c.id == id; });
         if (it != config_.canvases.end()) {
@@ -263,7 +273,7 @@ bool DisplayModel::RenameCanvas(const std::string& id, const std::string& newNam
         auto* canvas = GetCanvasById(id);
         if (canvas && canvas->name != newName) {
             PushUndoState("Rename Canvas");
-            std::lock_guard<std::mutex> lock(config_mutex_);
+            std::lock_guard<std::recursive_mutex> lock(config_mutex_);
             canvas = GetCanvasById(id);
             if (canvas) {
                 canvas->name = newName;
@@ -283,7 +293,7 @@ std::string DisplayModel::DuplicateCanvas(const std::string& id) {
     VirtualCanvas dup;
     bool found = false;
     {
-        std::lock_guard<std::mutex> lock(config_mutex_);
+        std::lock_guard<std::recursive_mutex> lock(config_mutex_);
         auto* orig = GetCanvasById(id);
         if (orig) {
             dup = *orig;
@@ -297,7 +307,7 @@ std::string DisplayModel::DuplicateCanvas(const std::string& id) {
     if (!found) return "";
     PushUndoState("Duplicate Canvas");
     {
-        std::lock_guard<std::mutex> lock(config_mutex_);
+        std::lock_guard<std::recursive_mutex> lock(config_mutex_);
         config_.canvases.push_back(dup);
     }
     SetActiveCanvas(dup.id);
@@ -306,7 +316,7 @@ std::string DisplayModel::DuplicateCanvas(const std::string& id) {
 }
 
 void DisplayModel::CopyCanvas(const std::string& id) {
-    std::lock_guard<std::mutex> lock(config_mutex_);
+    std::lock_guard<std::recursive_mutex> lock(config_mutex_);
     auto* orig = GetCanvasById(id);
     if (orig) {
         copied_canvas_ = *orig;
@@ -318,7 +328,7 @@ std::string DisplayModel::PasteCanvas() {
     PushUndoState("Paste Canvas");
     VirtualCanvas pasted = *copied_canvas_;
     {
-        std::lock_guard<std::mutex> lock(config_mutex_);
+        std::lock_guard<std::recursive_mutex> lock(config_mutex_);
         pasted.id = NextUniqueCanvasId(config_);
         pasted.name = copied_canvas_->name + " Copy";
         pasted.projector_monitor = -1;
@@ -337,7 +347,7 @@ bool DisplayModel::MoveCanvas(const std::string& id, int delta) {
             int targetIdx = static_cast<int>(i) + delta;
             if (targetIdx >= 0 && targetIdx < static_cast<int>(config_.canvases.size())) {
                 PushUndoState("Move Canvas");
-                std::lock_guard<std::mutex> lock(config_mutex_);
+                std::lock_guard<std::recursive_mutex> lock(config_mutex_);
                 std::swap(config_.canvases[i], config_.canvases[targetIdx]);
                 moved = true;
             }
@@ -357,7 +367,7 @@ void DisplayModel::SetCanvasSize(const std::string& id, uint32_t w, uint32_t h) 
         auto* canvas = GetCanvasById(id);
         if (canvas && (canvas->width != w || canvas->height != h)) {
             PushUndoState("Resize Canvas");
-            std::lock_guard<std::mutex> lock(config_mutex_);
+            std::lock_guard<std::recursive_mutex> lock(config_mutex_);
             canvas = GetCanvasById(id);
             if (canvas) {
                 canvas->width = w;
@@ -378,7 +388,7 @@ void DisplayModel::SetCanvasProjectorMonitor(const std::string& id, int monitorI
         auto* canvas = GetCanvasById(id);
         if (canvas && canvas->projector_monitor != monitorIndex) {
             PushUndoState("Change Projector Monitor");
-            std::lock_guard<std::mutex> lock(config_mutex_);
+            std::lock_guard<std::recursive_mutex> lock(config_mutex_);
             canvas = GetCanvasById(id);
             if (canvas) {
                 canvas->projector_monitor = monitorIndex;
@@ -393,12 +403,14 @@ void DisplayModel::SetCanvasProjectorMonitor(const std::string& id, int monitorI
 }
 
 CanvasSource* DisplayModel::GetSelectedSource() {
+    std::lock_guard<std::recursive_mutex> lock(config_mutex_);
     auto* canvas = GetActiveCanvas();
     if (!canvas) return nullptr;
     return GetSourceById(canvas->id, selected_source_id_);
 }
 
 const CanvasSource* DisplayModel::GetSelectedSource() const {
+    std::lock_guard<std::recursive_mutex> lock(config_mutex_);
     const auto* canvas = GetActiveCanvas();
     if (!canvas) return nullptr;
     for (const auto& s : canvas->sources) {
@@ -408,6 +420,7 @@ const CanvasSource* DisplayModel::GetSelectedSource() const {
 }
 
 CanvasSource* DisplayModel::GetSourceById(const std::string& canvasId, const std::string& sourceId) {
+    std::lock_guard<std::recursive_mutex> lock(config_mutex_);
     auto* canvas = GetCanvasById(canvasId);
     if (!canvas) return nullptr;
     for (auto& s : canvas->sources) {
@@ -481,7 +494,7 @@ std::string DisplayModel::AddSource(const std::string& canvasId, SourceType type
     PushUndoState("Add Source");
     std::string newId;
     {
-        std::lock_guard<std::mutex> lock(config_mutex_);
+        std::lock_guard<std::recursive_mutex> lock(config_mutex_);
         auto* canvas = GetCanvasById(canvasId);
         if (!canvas) return "";
 
@@ -542,7 +555,7 @@ bool DisplayModel::RemoveSource(const std::string& canvasId, const std::string& 
     bool removed = false;
     bool selectionChanged = false;
     {
-        std::lock_guard<std::mutex> lock(config_mutex_);
+        std::lock_guard<std::recursive_mutex> lock(config_mutex_);
         auto* canvas = GetCanvasById(canvasId);
         if (!canvas) return false;
 
@@ -578,7 +591,7 @@ bool DisplayModel::RemoveSelectedSources(const std::string& canvasId) {
     PushUndoState("Remove Sources");
     bool removedAny = false;
     {
-        std::lock_guard<std::mutex> lock(config_mutex_);
+        std::lock_guard<std::recursive_mutex> lock(config_mutex_);
         auto* canvas = GetCanvasById(canvasId);
         if (!canvas) return false;
 
@@ -626,7 +639,7 @@ bool DisplayModel::MoveSource(const std::string& canvasId, const std::string& so
                 }
 
                 PushUndoState("Move Source");
-                std::lock_guard<std::mutex> lock(config_mutex_);
+                std::lock_guard<std::recursive_mutex> lock(config_mutex_);
                 canvas = GetCanvasById(canvasId);
                 if (canvas && targetIdx < static_cast<int>(canvas->sources.size()) &&
                     i < canvas->sources.size()) {
@@ -647,7 +660,7 @@ bool DisplayModel::MoveSource(const std::string& canvasId, const std::string& so
 void DisplayModel::UpdateSourceInput(const std::string& canvasId, const std::string& sourceId, const InputTransform& input) {
     bool updated = false;
     {
-        std::lock_guard<std::mutex> lock(config_mutex_);
+        std::lock_guard<std::recursive_mutex> lock(config_mutex_);
         auto* src = GetSourceById(canvasId, sourceId);
         if (src) {
             src->input = input;
@@ -662,7 +675,7 @@ void DisplayModel::UpdateSourceInput(const std::string& canvasId, const std::str
 void DisplayModel::UpdateTestCardSettings(const std::string& canvasId, const std::string& sourceId, const TestCardSettings& tc) {
     bool updated = false;
     {
-        std::lock_guard<std::mutex> lock(config_mutex_);
+        std::lock_guard<std::recursive_mutex> lock(config_mutex_);
         auto* src = GetSourceById(canvasId, sourceId);
         if (src && IsTestCardType(src->type)) {
             src->testcard = tc;
@@ -681,7 +694,7 @@ bool DisplayModel::RenameSource(const std::string& canvasId, const std::string& 
         auto* src = GetSourceById(canvasId, sourceId);
         if (src && src->name != newName) {
             PushUndoState("Rename Source");
-            std::lock_guard<std::mutex> lock(config_mutex_);
+            std::lock_guard<std::recursive_mutex> lock(config_mutex_);
             src = GetSourceById(canvasId, sourceId);
             if (src) {
                 src->name = newName;
@@ -702,7 +715,7 @@ std::string DisplayModel::DuplicateSource(const std::string& canvasId, const std
     PushUndoState("Duplicate Source");
     std::string newId;
     {
-        std::lock_guard<std::mutex> lock(config_mutex_);
+        std::lock_guard<std::recursive_mutex> lock(config_mutex_);
         auto* canvas = GetCanvasById(canvasId);
         auto* orig = GetSourceById(canvasId, sourceId);
         if (!canvas || !orig) return "";
@@ -729,7 +742,7 @@ std::string DisplayModel::DuplicateSource(const std::string& canvasId, const std
 }
 
 void DisplayModel::CopySource(const std::string& canvasId, const std::string& sourceId) {
-    std::lock_guard<std::mutex> lock(config_mutex_);
+    std::lock_guard<std::recursive_mutex> lock(config_mutex_);
     auto* orig = GetSourceById(canvasId, sourceId);
     if (orig) {
         copied_source_ = *orig;
@@ -741,7 +754,7 @@ std::string DisplayModel::PasteSource(const std::string& canvasId) {
     PushUndoState("Paste Source");
     std::string newId;
     {
-        std::lock_guard<std::mutex> lock(config_mutex_);
+        std::lock_guard<std::recursive_mutex> lock(config_mutex_);
         auto* canvas = GetCanvasById(canvasId);
         if (!canvas) return "";
 
@@ -772,7 +785,7 @@ void DisplayModel::SetSourceVisible(const std::string& canvasId, const std::stri
         auto* src = GetSourceById(canvasId, sourceId);
         if (src && src->visible != visible) {
             PushUndoState(visible ? "Show Source" : "Hide Source");
-            std::lock_guard<std::mutex> lock(config_mutex_);
+            std::lock_guard<std::recursive_mutex> lock(config_mutex_);
             src = GetSourceById(canvasId, sourceId);
             if (src) {
                 src->visible = visible;
@@ -792,7 +805,7 @@ void DisplayModel::SetSourceLocked(const std::string& canvasId, const std::strin
         auto* src = GetSourceById(canvasId, sourceId);
         if (src && src->locked != locked) {
             PushUndoState(locked ? "Lock Source" : "Unlock Source");
-            std::lock_guard<std::mutex> lock(config_mutex_);
+            std::lock_guard<std::recursive_mutex> lock(config_mutex_);
             src = GetSourceById(canvasId, sourceId);
             if (src) {
                 src->locked = locked;
@@ -813,7 +826,7 @@ void DisplayModel::ResetSourceTransform(const std::string& canvasId, const std::
 
     PushUndoState("Reset Transform");
     {
-        std::lock_guard<std::mutex> lock(config_mutex_);
+        std::lock_guard<std::recursive_mutex> lock(config_mutex_);
         canvas = GetCanvasById(canvasId);
         src = GetSourceById(canvasId, sourceId);
         if (!src || !canvas) return;
@@ -847,7 +860,7 @@ void DisplayModel::FitSourceToCanvas(const std::string& canvasId, const std::str
 
     PushUndoState(stretch ? "Stretch to Screen" : "Fit to Screen");
     {
-        std::lock_guard<std::mutex> lock(config_mutex_);
+        std::lock_guard<std::recursive_mutex> lock(config_mutex_);
         canvas = GetCanvasById(canvasId);
         src = GetSourceById(canvasId, sourceId);
         if (!src || !canvas) return;
@@ -884,7 +897,7 @@ void DisplayModel::CenterSourceInCanvas(const std::string& canvasId, const std::
 
     PushUndoState("Center to Screen");
     {
-        std::lock_guard<std::mutex> lock(config_mutex_);
+        std::lock_guard<std::recursive_mutex> lock(config_mutex_);
         canvas = GetCanvasById(canvasId);
         src = GetSourceById(canvasId, sourceId);
         if (!src || !canvas) return;
@@ -902,7 +915,7 @@ bool DisplayModel::MatchFrameOutputToInput(const std::string& canvasId, const st
 
     PushUndoState("Match Input");
     {
-        std::lock_guard<std::mutex> lock(config_mutex_);
+        std::lock_guard<std::recursive_mutex> lock(config_mutex_);
         src = GetSourceById(canvasId, sourceId);
         if (!src || !IsFrameType(src->type) || src->locked) return false;
         src->output.ResetCorners(src->input.width, src->input.height, src->input.x, src->input.y);
@@ -914,7 +927,7 @@ bool DisplayModel::MatchFrameOutputToInput(const std::string& canvasId, const st
 void DisplayModel::UpdateSourceOutput(const std::string& canvasId, const std::string& sourceId, const OutputTransform& output) {
     bool updated = false;
     {
-        std::lock_guard<std::mutex> lock(config_mutex_);
+        std::lock_guard<std::recursive_mutex> lock(config_mutex_);
         auto* src = GetSourceById(canvasId, sourceId);
         if (src) {
             src->output = output;
@@ -931,7 +944,7 @@ void DisplayModel::UpdateSourceInputsBatch(const std::string& canvasId,
     if (updates.empty()) return;
     bool updated = false;
     {
-        std::lock_guard<std::mutex> lock(config_mutex_);
+        std::lock_guard<std::recursive_mutex> lock(config_mutex_);
         for (const auto& kv : updates) {
             auto* src = GetSourceById(canvasId, kv.first);
             if (src) {
@@ -950,7 +963,7 @@ void DisplayModel::UpdateSourceOutputsBatch(const std::string& canvasId,
     if (updates.empty()) return;
     bool updated = false;
     {
-        std::lock_guard<std::mutex> lock(config_mutex_);
+        std::lock_guard<std::recursive_mutex> lock(config_mutex_);
         for (const auto& kv : updates) {
             auto* src = GetSourceById(canvasId, kv.first);
             if (src) {
@@ -1015,7 +1028,7 @@ void DisplayModel::Undo() {
     DisplayConfig prevConfig;
     if (DisplaySerializer::LoadFromJsonString(prevConfig, undo_stack_.back())) {
         {
-            std::lock_guard<std::mutex> lock(config_mutex_);
+            std::lock_guard<std::recursive_mutex> lock(config_mutex_);
             config_ = prevConfig;
             std::vector<std::string> validSel;
             for (const auto& sid : selected_source_ids_) {
@@ -1049,7 +1062,7 @@ void DisplayModel::Redo() {
     DisplayConfig nextConfig;
     if (DisplaySerializer::LoadFromJsonString(nextConfig, nextState)) {
         {
-            std::lock_guard<std::mutex> lock(config_mutex_);
+            std::lock_guard<std::recursive_mutex> lock(config_mutex_);
             config_ = nextConfig;
             std::vector<std::string> validSel;
             for (const auto& sid : selected_source_ids_) {

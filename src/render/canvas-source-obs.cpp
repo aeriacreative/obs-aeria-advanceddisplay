@@ -599,7 +599,7 @@ technique Draw
         if (cid && std::strlen(cid) > 0) {
             return std::string(cid);
         }
-        const auto& cfg = DisplayModel::Instance().GetConfig();
+        const DisplayConfig cfg = DisplayModel::Instance().GetConfigCopy();
         if (!cfg.active_canvas_id.empty()) {
             return cfg.active_canvas_id;
         }
@@ -637,8 +637,8 @@ technique Draw
     obs_properties_t* CanvasSourceGetProperties(void*) {
         obs_properties_t* props = obs_properties_create();
         obs_property_t* list = obs_properties_add_list(
-            props, "canvas_id", "Virtual Canvas", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
-        const auto& cfg = DisplayModel::Instance().GetConfig();
+            props, "canvas_id", obs_module_text("VirtualCanvas"), OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
+        const DisplayConfig cfg = DisplayModel::Instance().GetConfigCopy();
         for (const auto& c : cfg.canvases) {
             obs_property_list_add_string(list, c.name.c_str(), c.id.c_str());
         }
@@ -1086,10 +1086,12 @@ technique Draw
                 gs_blend_state_push();
                 gs_reset_blend_state();
 
-                // Render Lower Zone (Input Sources) from bottom to top
+                // Render Lower Zone (Input Sources) from bottom to top.
+                // sources[] holds back-to-front order (index 0 = bottom layer, matching
+                // the Sources list top-to-bottom), so iterate forward: iterating in
+                // reverse made the z-order the opposite of what the list showed.
                 auto inputSources = canvas.GetInputSources();
-                for (int _si = (int)inputSources.size() - 1; _si >= 0; --_si) {
-                    auto* src = inputSources[_si];
+                for (auto* src : inputSources) {
                     if (!src) continue;
                     if (IsTestCardType(src->type))
                         RenderTestCard(*src, canvas.id);
@@ -1476,6 +1478,7 @@ void CanvasSourceObs::RenderCanvasInputPreview(const std::string& canvasId, cons
     gs_reset_blend_state();
 
     auto inputSources = canvas.GetInputSources();
+    // Same back-to-front order as the final composite (index 0 = bottom layer).
     for (auto* src : inputSources) {
         if (src) {
             RenderInputSourceLayer(*src, canvas.id, clipRect);

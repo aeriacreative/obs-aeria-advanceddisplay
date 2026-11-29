@@ -1,6 +1,6 @@
 # Aeria Advanced Display untuk OBS Studio
 
-Plugin OBS untuk membuat **Virtual Canvas**, menyusun sumber secara berlapis, lalu memetakan hasilnya ke layer output/frame dengan *warping*, *mesh subdivision*, dan projector multi-monitor. Dokumentasi ini disusun ulang dari source code aktual pada working tree `v0.2.9`, bukan dari README lama.
+Plugin OBS untuk membuat **Virtual Canvas**, menyusun sumber secara berlapis, lalu memetakan hasilnya ke layer output/frame dengan *warping*, *mesh subdivision*, dan projector multi-monitor. Dokumentasi ini disusun ulang dari source code aktual pada working tree `v0.3.0`, bukan dari README lama.
 
 **Posisi singkat:** secara konsep, plugin ini mirip dengan fitur **Advanced Output** di Resolume Arena: konten disusun di satu canvas, dipotong menjadi beberapa area output, lalu dipetakan ke monitor/projector. Perbedaannya, alur ini disesuaikan penuh dengan OBS — hasil akhir tetap berupa source OBS biasa bernama `Advanced Display - <nama canvas>`, kanvas utama OBS tidak diubah, dan projector dibuka melalui API OBS.
 
@@ -13,7 +13,7 @@ Peta mentalnya:
 - **Homography/mesh** ≈ warp/keystone.
 - **ProjectorManager** ≈ pemetaan output ke monitor.
 
-> Catatan: `buildspec.json`, `src/plugin-macros.h`, dan `build_and_install.ps1` saat ini menunjukkan versi `0.2.9`. README lama masih menyebut `v0.0.1` dan OBS 32/33+; klaim tersebut tidak lagi dipakai di sini.
+> Catatan: `buildspec.json` dan `src/plugin-macros.h` saat ini menunjukkan versi `0.3.0`; `build_and_install.ps1` membaca versi langsung dari `buildspec.json`. README lama masih menyebut `v0.0.1` dan OBS 32/33+; klaim tersebut tidak lagi dipakai di sini.
 
 ---
 
@@ -28,6 +28,20 @@ Aeria Advanced Display bekerja dengan cara:
 5. Membuka hasil tersebut ke monitor fullscreen atau jendela projector.
 
 Plugin tidak mengubah resolusi kanvas utama OBS.
+
+## Perubahan v0.3.0
+
+Fokus: membereskan temuan T3–T9.
+
+- **T3 (z-order)** Komposit final dan preview Canvas Input kini memakai urutan render yang sama (back-to-front, indeks 0 = layer bawah) sesuai urutan pada daftar Sources.
+- **T4 (grid)** `grid_points` selalu dinormalkan agar cocok dengan `subdivisionX/Y` saat config dimuat dan saat subdivision diubah, sehingga model tetap sumber kebenaran (bukan salinan snapshot render).
+- **T5 (window projector)** Window projector dibuka lagi saat startup bila `window_projector_open` aktif (melalui `StartAllConfiguredProjectors`).
+- **T6 (lokalisasi)** Label menu, tombol, dan judul panel utama memakai `obs_module_text()` dengan kunci di `data/locale/en-US.ini`.
+- **T7 (thread safety)** `config_mutex_` menjadi recursive mutex, getter pencarian (`GetCanvasById`, `GetActiveCanvas`, `GetSourceById`, `GetSelectedSource`) terkunci, ditambah `GetConfigCopy()` untuk akses lintas-thread.
+- **T8 (Cancel)** Tombol Cancel menulis ulang config yang direstore ke disk, sehingga perubahan yang batal tidak ikut tersimpan.
+- **T9 (build script)** `build_and_install.ps1` tidak lagi hard-coded: auto-deteksi folder OBS (menelusuri ke atas), versi dibaca dari `buildspec.json`, plus parameter `-ObsDir`, `-Version`, `-WorkspaceRoot`.
+
+---
 
 ## Perubahan v0.2.9
 
@@ -46,7 +60,7 @@ Plugin tidak mengubah resolusi kanvas utama OBS.
 - Resolusi default `1920x1080`.
 - Preset ukuran: `1920x1080`, `1280x720`, `2560x1440`, `3840x2160`, `3840x1080`, `5760x1080`, dan `Custom...` dengan rentang `100`–`16384` px.
 - Monitor projector disimpan per canvas: `-1` berarti None, `0` berarti Monitor 1, dan seterusnya.
-- Flag `window_projector_open` ikut diserialisasi, tetapi belum dipakai untuk restore otomatis saat startup.
+- Flag `window_projector_open` diserialisasi dan sudah dipakai untuk restore otomatis window projector saat startup.
 
 ### Model sumber berlapis
 
@@ -228,8 +242,8 @@ Skrip melakukan:
 
 Versi ZIP yang dihasilkan working tree ini:
 
-- `aeria-advanceddisplay-v0.2.9-windows-x64.zip`
-- `aeria-advanceddisplay-v0.2.9-programdata-x64.zip`
+- `aeria-advanceddisplay-v0.3.0-windows-x64.zip`
+- `aeria-advanceddisplay-v0.3.0-programdata-x64.zip`
 
 ### Path instalasi
 
@@ -367,11 +381,12 @@ Pengaman recursive render:
 ## Keterbatasan yang sudah teridentifikasi
 
 - Stop projector hanya menutup jendela projector yang dibuka/dilacak plugin; projector yang dibuka manual langsung dari OBS tidak diklaim.
-- Config tanpa canvas sekarang aman: `active_canvas_id` dikosongkan dan tidak ada akses `canvases[0]`.
-- Urutan render input pada komposit final dibalik, sedangkan preview Input masih maju; z-order perlu diverifikasi.
-- `window_projector_open` tersimpan tetapi tidak di-restore otomatis.
-- Build script terikat pada path workspace lokal tertentu.
-- Lokalisasi belum dipakai oleh UI.
+- Config tanpa canvas aman: `active_canvas_id` dikosongkan dan tidak ada akses `canvases[0]`.
+- Urutan z input kini konsisten antara komposit final dan preview Canvas Input (back-to-front, indeks 0 = layer bawah).
+- `window_projector_open` sudah di-restore saat startup melalui `StartAllConfiguredProjectors`.
+- Build script sudah portabel (auto-deteksi OBS + versi dari `buildspec.json`).
+- Lokalisasi mencakup label menu/tombol/panel utama; sebagian label panel lain masih hard-coded.
+- Model memakai recursive mutex dan getter pencarian yang terkunci; getter yang mengembalikan pointer mentah masih menyisakan pemakaian tanpa lock setelah pemanggilan (perbaikan penuh perlu redesign akses model).
 
 Analisis teknis lengkap dan titik intervensi ada di `Agent.md`.
 
