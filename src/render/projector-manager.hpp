@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QObject>
+#include <QPointer>
 #include <QStringList>
 #include <string>
 #include <unordered_map>
@@ -49,6 +50,8 @@ private:
 
     std::unordered_set<std::string> active_fullscreen_canvases_;
     std::unordered_set<std::string> active_window_canvases_;
+    std::unordered_map<std::string, QPointer<QObject>> fullscreen_projectors_;
+    std::unordered_map<std::string, QPointer<QObject>> window_projectors_;
 };
 
 } // namespace AeriaDisplay

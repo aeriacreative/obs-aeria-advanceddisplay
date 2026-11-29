@@ -1,5 +1,5 @@
 # Build and Install Script for aeria-advanceddisplay
-# Aeria Creative � github.com/aeriacreative | linktr.ee/aeriacreative
+# Aeria Creative ï¿½ github.com/aeriacreative | linktr.ee/aeriacreative
 
 $ErrorActionPreference = "Stop"
 
@@ -11,7 +11,7 @@ if (-not (Test-Path $ObsPortableDir)) {
     if ($DetectedObs) { $ObsPortableDir = $DetectedObs.FullName }
 }
 $DistDir = Join-Path $PluginDir "dist"
-$Version = "0.2.6"
+$Version = "0.2.9"
 
 # Locate CMake
 $CMakeExe = "cmake"

@@ -140,10 +140,10 @@ bool DisplayModel::LoadFromConfig(const DisplayConfig& config) {
         std::lock_guard<std::mutex> lock(config_mutex_);
         config_ = config;
         if (config_.canvases.empty()) {
-            config_ = DisplaySerializer::CreateDefaultConfig(1920, 1080);
-        }
-        if (config_.active_canvas_id.empty()) {
-            config_.active_canvas_id = config_.canvases[0].id;
+            // Keep the model valid when a config/import contains no canvases.
+            // Do not index canvases[0] here: CreateDefaultConfig() also returns
+            // an empty canvas list, so this state is a legitimate empty model.
+            config_.active_canvas_id.clear();
         } else {
             bool found = false;
             for (const auto& c : config_.canvases) {

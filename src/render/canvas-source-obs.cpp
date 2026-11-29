@@ -892,7 +892,8 @@ technique Draw
         gs_blend_state_pop();
         gs_matrix_pop();
     }
-    void RenderInputSourceLayer(const CanvasSource& src, const std::string& ownerCanvasId) {
+    void RenderInputSourceLayer(const CanvasSource& src, const std::string& ownerCanvasId,
+                                const gs_rect* restoreScissor = nullptr) {
         if (!src.visible) return;
 
         obs_source_t* targetSource = nullptr;
@@ -984,6 +985,12 @@ technique Draw
                     ScopedTexRenderGuard trGuard(cropTR);
                     if (trGuard.inserted) {
                         gs_texrender_reset(cropTR);
+                        // The Input preview applies a scissor in screen coordinates.
+                        // gs_texrender_begin() does not save/restore the scissor, so
+                        // clear it while filling the offscreen crop texture; otherwise
+                        // the source is clipped in crop-texture space and the preview
+                        // looks scrambled. Restore the caller's scissor afterwards.
+                        gs_set_scissor_rect(nullptr);
                         if (gs_texrender_begin(cropTR, cropTexW, cropTexH)) {
                             vec4 zero;
                             vec4_set(&zero, 0.0f, 0.0f, 0.0f, 0.0f);
@@ -996,6 +1003,7 @@ technique Draw
                             gs_texrender_end(cropTR);
                             croppedTex = gs_texrender_get_texture(cropTR);
                         }
+                        gs_set_scissor_rect(restoreScissor);
                     }
                 }
             }
@@ -1080,7 +1088,8 @@ technique Draw
 
                 // Render Lower Zone (Input Sources) from bottom to top
                 auto inputSources = canvas.GetInputSources();
-                for (auto* src : inputSources) {
+                for (int _si = (int)inputSources.size() - 1; _si >= 0; --_si) {
+                    auto* src = inputSources[_si];
                     if (!src) continue;
                     if (IsTestCardType(src->type))
                         RenderTestCard(*src, canvas.id);
@@ -1451,7 +1460,7 @@ void CanvasSourceObs::RenderCanvas(const std::string& canvasId, uint32_t width, 
     RenderCanvasWithTexRender(canvas, width, height, s_fallbackTexRender);
 }
 
-void CanvasSourceObs::RenderCanvasInputPreview(const std::string& canvasId) {
+void CanvasSourceObs::RenderCanvasInputPreview(const std::string& canvasId, const gs_rect* clipRect) {
     if (t_activeCanvasIds.count(canvasId) > 0 || s_renderDepth >= kMaxRenderDepth) return;
     VirtualCanvas canvas;
     if (!DisplayModel::Instance().GetCanvasSnapshot(canvasId, canvas)) {
@@ -1469,7 +1478,7 @@ void CanvasSourceObs::RenderCanvasInputPreview(const std::string& canvasId) {
     auto inputSources = canvas.GetInputSources();
     for (auto* src : inputSources) {
         if (src) {
-            RenderInputSourceLayer(*src, canvas.id);
+            RenderInputSourceLayer(*src, canvas.id, clipRect);
         }
     }
 

@@ -975,15 +975,17 @@ void InteractiveViewport::RenderOnGraphicsThread(uint32_t cx, uint32_t cy) {
             int vpTop    = std::max(0, scissorY);
             int vpRight  = std::min(static_cast<int>(cx), scissorX + scissorW);
             int vpBottom = std::min(static_cast<int>(cy), scissorY + scissorH);
+            gs_rect scissor{};
+            bool hasScissor = false;
             if (vpRight > vpLeft && vpBottom > vpTop) {
-                gs_rect scissor;
                 scissor.x = vpLeft;
                 scissor.y = vpTop;
                 scissor.cx = static_cast<uint32_t>(vpRight - vpLeft);
                 scissor.cy = static_cast<uint32_t>(vpBottom - vpTop);
                 gs_set_scissor_rect(&scissor);
+                hasScissor = true;
             }
-            CanvasSourceObs::RenderCanvasInputPreview(canvas.id);
+            CanvasSourceObs::RenderCanvasInputPreview(canvas.id, hasScissor ? &scissor : nullptr);
             gs_set_scissor_rect(nullptr); // clear scissor
         } else {
             CanvasSourceObs::RenderCanvasOutputPreview(canvas.id, canvas.width, canvas.height);
@@ -1065,6 +1067,49 @@ void InteractiveViewport::RenderOnGraphicsThread(uint32_t cx, uint32_t cy) {
             DrawObsSelectionBoxGPU(localRect, &selIn->input, selIn->locked, true,
                                    pxToCanvas, st.selectRed, st.cropGreen, showIndivHandles);
             gs_matrix_pop();
+
+            // Gambar inner crop rect (garis hijau yang menunjukkan area yang terlihat setelah crop)
+            if (!selIn->locked && !IsFrameType(selIn->type) && !IsTestCardType(selIn->type)) {
+                bool hasCropL = selIn->input.crop_left   > 0.5f;
+                bool hasCropR = selIn->input.crop_right  > 0.5f;
+                bool hasCropT = selIn->input.crop_top    > 0.5f;
+                bool hasCropB = selIn->input.crop_bottom > 0.5f;
+                bool hasCrop = hasCropL || hasCropR || hasCropT || hasCropB;
+                if (hasCrop) {
+                    float nW = 0.0f, nH = 0.0f;
+                    GetSourceNativeSize(*selIn, canvas, nW, nH);
+                    if (nW > 0.0f && nH > 0.0f) {
+                        float scaleX = selIn->input.width  / nW;
+                        float scaleY = selIn->input.height / nH;
+                        float cL = std::clamp(selIn->input.crop_left,   0.0f, nW - 1.0f) * scaleX;
+                        float cR = std::clamp(selIn->input.crop_right,  0.0f, nW - selIn->input.crop_left - 1.0f) * scaleX;
+                        float cT = std::clamp(selIn->input.crop_top,    0.0f, nH - 1.0f) * scaleY;
+                        float cB = std::clamp(selIn->input.crop_bottom, 0.0f, nH - selIn->input.crop_top - 1.0f) * scaleY;
+                        // Inner crop rect dalam koordinat local (terpusat di 0,0)
+                        float lx = -selIn->input.width * 0.5f;
+                        float ty = -selIn->input.height * 0.5f;
+                        // Flip-aware
+                        float innerL = selIn->input.flip_h ? lx + cR : lx + cL;
+                        float innerR = selIn->input.flip_h ? lx + selIn->input.width - cL : lx + selIn->input.width - cR;
+                        float innerT = selIn->input.flip_v ? ty + cB : ty + cT;
+                        float innerB = selIn->input.flip_v ? ty + selIn->input.height - cT : ty + selIn->input.height - cB;
+                        float ict = 1.8f * pxToCanvas;
+                        float dl  = 5.0f * pxToCanvas;
+                        float gl  = 3.0f * pxToCanvas;
+                        gs_matrix_push();
+                        gs_matrix_translate3f(selIn->input.x + selIn->input.width * 0.5f,
+                                             selIn->input.y + selIn->input.height * 0.5f, 0.0f);
+                        if (std::fabs(selIn->input.rotation) > 0.01f)
+                            gs_matrix_rotaa4f(0.0f, 0.0f, 1.0f, RAD(selIn->input.rotation));
+                        // 4 sisi inner crop rect (selalu hijau, dashed)
+                        if (hasCropT) DrawDashedLineGPU({innerL, innerT}, {innerR, innerT}, ict, dl, gl, st.cropGreen, 1.0f);
+                        if (hasCropB) DrawDashedLineGPU({innerL, innerB}, {innerR, innerB}, ict, dl, gl, st.cropGreen, 1.0f);
+                        if (hasCropL) DrawDashedLineGPU({innerL, innerT}, {innerL, innerB}, ict, dl, gl, st.cropGreen, 1.0f);
+                        if (hasCropR) DrawDashedLineGPU({innerR, innerT}, {innerR, innerB}, ict, dl, gl, st.cropGreen, 1.0f);
+                        gs_matrix_pop();
+                    }
+                }
+            }
         }
 
         if (totalSel > 1) {

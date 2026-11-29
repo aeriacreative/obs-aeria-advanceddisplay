@@ -1,109 +1,384 @@
-# Aeria Advanced Display for OBS Studio
+# Aeria Advanced Display untuk OBS Studio
 
-**Aeria Advanced Display** (`aeria-advanceddisplay`) adalah plugin canggih untuk OBS Studio 32 & 33+ yang menghadirkan kapabilitas **Advanced Output & Video Mapping** (terinspirasi dari sistem *Advanced Output* pada Resolume Arena), dirancang khusus dan terintegrasi penuh dengan ekosistem OBS Studio.
+Plugin OBS untuk membuat **Virtual Canvas**, menyusun sumber secara berlapis, lalu memetakan hasilnya ke layer output/frame dengan *warping*, *mesh subdivision*, dan projector multi-monitor. Dokumentasi ini disusun ulang dari source code aktual pada working tree `v0.2.9`, bukan dari README lama.
 
----
+**Posisi singkat:** secara konsep, plugin ini mirip dengan fitur **Advanced Output** di Resolume Arena: konten disusun di satu canvas, dipotong menjadi beberapa area output, lalu dipetakan ke monitor/projector. Perbedaannya, alur ini disesuaikan penuh dengan OBS — hasil akhir tetap berupa source OBS biasa bernama `Advanced Display - <nama canvas>`, kanvas utama OBS tidak diubah, dan projector dibuka melalui API OBS.
 
-## 🌟 Fitur Utama
+Peta mentalnya:
 
-- **Virtual Canvas Mandiri**:
-  - Buat beberapa Virtual Canvas terpisah (cth: *Canvas Utama*, *Canvas LED*, *Stage Left/Right*).
-  - Resolusi kustom (1920x1080, 3840x1080, 5760x1080, dsb.) tanpa mengubah resolusi kanvas utama OBS.
-- **Model Sumber Berlapis (Framed Layering)**:
-  - Panel **Canvas Sources** terbagi menjadi 2 zona visual dengan garis pemisah tipis (*thin separator*):
-    - **Zona Atas (FRAMES)**: `FRAME 1`, `FRAME 2`, `FRAME 3`... (potongan irisan pemetaan).
-    - **Garis Pemisah Tipis**: Pembatas visual rapi.
-    - **Zona Bawah (INPUT SOURCES)**: `PROGRAM OUT`, `SCENE A`, `CANVAS`, sumber OBS lainnya.
-  - Pada **Canvas Input**, posisi Program Out dan Scene dapat digeser, diskalakan, dan diposisikan secara bebas.
-  - Frame di bagian atas secara otomatis memotong (*slice*) komposit layer apa pun yang berada di bawahnya.
-- **Dual-Mode Canvas Output Warping**:
-  - **Transform Mode**: Bounding box untuk translasi, rotasi, dan skala keseluruhan frame di canvas output.
-  - **Edit Point Mode**: 4 titik sudut lingkaran (*corner handles*) dengan algoritma **True Projective Homography** (matriks $3 \times 3$ invers) yang bebas dari garis lipatan diagonal (*diagonal seam artifact*).
-  - **Subdivision Mesh Grid**: Pilihan pembagian grid $1 \times 1$ (4 sudut), $2 \times 2$ (9 titik), $3 \times 3$ (16 titik), dan $4 \times 4$ (25 titik) untuk proyeksi pada bidang melengkung (*curved surface mapping*).
-- **Multi-Monitor Projector Engine**:
-  - Pilihan Output Projector per canvas dengan opsi `None` (mematikan projector) dan daftar seluruh monitor terdeteksi (`Monitor 1`, `Monitor 2`, dsb.).
-  - Pilihan monitor tersimpan otomatis per canvas.
-  - Tombol **Start Output Projector** (Fullscreen native borderless) & **Start Window Projector** (Windowed floating preview).
-  - Berpindah monitor secara live dan instan saat projector sedang aktif.
-  - Projector tetap aktif berjalan di background setelah menekan **Save & Close**.
-- **Aksi Cepat Menu Tools**:
-  - `Tools > Advanced Display`: Membuka jendela editor pemetaan utama.
-  - `Tools > Start Advanced Display`: Menyalakan seluruh projector yang telah dikonfigurasi tanpa membuka jendela editor.
-  - `Tools > Stop Advanced Display`: Mematikan seluruh projector seketika.
-- **Interactive Viewport**:
-  - Kontrol zoom: `[-]` `[ 33% ]` `[+]` dan dropdown preset skala (`Fit`, `50%`, `100%`, `200%`).
-  - Snapping visual pintar ke batas canvas dan edge frame lain.
-  - History Undo & Redo (hingga 50 langkah).
-  - Ekspor & Impor preset konfigurasi format file `.json`.
-- **Desain UI Khas Aeria Creative**:
-  - Dark palette (`#121418`, `#1C202A`, aksen cyan `#00D2FF`, border `#363E52`).
-  - Font bersih Segoe UI dengan tombol vector painted dan context menu modern.
-  - Tautan kredit interaktif: `Aeria Advanced Display (github.com/aeriacreative)`.
+- **Virtual Canvas** ≈ composition/canvas di Resolume.
+- **Canvas Sources** ≈ layer/clip.
+- **Frame** ≈ slice/screen layout output.
+- **Input transform + crop** ≈ posisi dan ukuran layer.
+- **Homography/mesh** ≈ warp/keystone.
+- **ProjectorManager** ≈ pemetaan output ke monitor.
+
+> Catatan: `buildspec.json`, `src/plugin-macros.h`, dan `build_and_install.ps1` saat ini menunjukkan versi `0.2.9`. README lama masih menyebut `v0.0.1` dan OBS 32/33+; klaim tersebut tidak lagi dipakai di sini.
 
 ---
 
-## 🖥️ Alur Kerja Penggunaan (Workflow)
+## Ringkasan
 
-1. Buka menu **Tools > Advanced Display**.
-2. Pada panel **Virtual Canvas** (kiri atas), pilih atau buat canvas baru (cth: `Canvas Utama`).
-3. Pada panel **Canvas Settings** (kanan atas), tentukan resolusi canvas (misal `1920x1080` atau `3840x1080`).
-4. Pada panel **Canvas Sources** (kiri bawah):
-   - Klik `+` dan tambahkan **PROGRAM OUT** atau **SCENE** (akan otomatis masuk ke zona bawah).
-   - Klik `+` dan tambahkan **FRAME** (akan otomatis masuk ke zona atas). Tambahkan hingga 3 FRAME (FRAME 1, FRAME 2, FRAME 3).
-5. Pada tab **Canvas Input** (tengah):
-   - Geser dan atur letak Program Out / Scene sesuai kebutuhan.
-   - Atur posisi dan ukuran FRAME 1, 2, dan 3 di atasnya. Frame akan memotong area komposit di bawahnya.
-6. Pada panel **Canvas Settings**:
-   - Pilih monitor tujuan pada dropdown **Output Projector** (misal `Monitor 2`).
-   - Klik **Start Output Projector** untuk menampilkan ke layar fisik / projector.
-7. Pindah ke tab **Canvas Output**:
-   - Klik **Edit point** untuk menarik 4 titik sudut masing-masing frame agar pas sempurna dengan bidang panggung / keystone projector.
-   - Jika layar melengkung, pilih **Subdivision** ($2 \times 2$ atau $3 \times 3$) dan tarik titik grid interior.
-8. Klik **Save & Close**. Konfigurasi tersimpan dan projector tetap menyala di background.
-9. Saat show berikutnya, Anda dapat langsung mengklik **Tools > Start Advanced Display** untuk menyalakan semua projector sekaligus!
+Aeria Advanced Display bekerja dengan cara:
 
----
+1. Membuat satu atau beberapa **Virtual Canvas** dengan resolusi sendiri-sendiri.
+2. Menaruh **input sources** di zona bawah canvas: Program Out, Scene, OBS Source, Canvas lain, atau TestCard.
+3. Menaruh satu atau beberapa **Frame** di zona atas canvas. Setiap Frame mengambil potongan dari komposit input lalu memetakannya ke koordinat output.
+4. Menampilkan hasil akhir melalui OBS Source internal bernama `Advanced Display - <nama canvas>`.
+5. Membuka hasil tersebut ke monitor fullscreen atau jendela projector.
 
-## 📦 Instalasi
+Plugin tidak mengubah resolusi kanvas utama OBS.
 
-Plugin tersedia dalam 2 format paket rilis ZIP di folder `dist/`:
+## Perubahan v0.2.9
 
-### 1. Modern / ProgramData / Portable (OBS 33+)
-- File: `aeria-advanceddisplay-v0.0.1-programdata-x64.zip`
-- Ekstrak folder `aeria-advanceddisplay` langsung ke dalam folder:
-  - **OBS Portable**: `<obs-portable-root>\plugins\`
-  - **OBS Windows Installer**: `%ProgramData%\obs-studio\plugins\`
-
-### 2. Standard / Legacy (OBS 31-32)
-- File: `aeria-advanceddisplay-v0.0.1-windows-x64.zip`
-- Ekstrak isi file ZIP langsung ke root direktori instalasi OBS Studio (`obs-plugins\64bit\...` dan `data\obs-plugins\...`).
+- `DisplayModel::LoadFromConfig` tidak lagi mengakses `canvases[0]` saat config/import tidak memiliki canvas.
+- `ProjectorManager` sekarang menutup jendela projector OBS yang dilacak plugin saat Stop, termasuk fullscreen dan windowed projector.
+- Crop pada Program Out, Scene, dan OBS Source kini tampil benar di **Canvas Input**. Scissor viewport tidak lagi memotong render tekstur crop di ruang offscreen.
+- State projector ikut dibersihkan bila pengguna menutup jendela projector secara manual.
 
 ---
 
-## 🛠️ Kompilasi dari Source
+## Fitur yang benar-benar ada di kode
 
-### Kebutuhan:
-- Windows 10/11 x64
-- Visual Studio 2022 (MSVC v143+) dengan C++20
-- CMake 3.28+
-- Pre-built OBS SDK & Qt6 (sudah terkonfigurasi via `.deps`)
+### Virtual Canvas
 
-### Langkah Build Otomatis:
-Jalankan skrip PowerShell:
+- Dibuat/dihapus/diduplikasi/di-copy-paste dari panel **Virtual Canvas**.
+- Resolusi default `1920x1080`.
+- Preset ukuran: `1920x1080`, `1280x720`, `2560x1440`, `3840x2160`, `3840x1080`, `5760x1080`, dan `Custom...` dengan rentang `100`–`16384` px.
+- Monitor projector disimpan per canvas: `-1` berarti None, `0` berarti Monitor 1, dan seterusnya.
+- Flag `window_projector_open` ikut diserialisasi, tetapi belum dipakai untuk restore otomatis saat startup.
+
+### Model sumber berlapis
+
+Tipe sumber yang terdaftar di `SourceType`:
+
+| Nilai | Tipe | Zona | Keterangan |
+|---:|---|---|---|
+| `0` | `Frame` | Atas | Potongan output/mapping |
+| `1` | `ProgramOut` | Bawah | Program output OBS; fallback ke scene aktif |
+| `2` | `Scene` | Bawah | Scene OBS berdasarkan nama |
+| `3` | `Canvas` | Bawah | Virtual Canvas lain berdasarkan ID/nama target |
+| `4` | `ObsSource` | Bawah | Source OBS berdasarkan nama |
+| `5` | `TestCard` | Bawah | Pola checker prosedural |
+
+Menu **+** pada *Canvas Sources* menyediakan Frame, TestCard, Program Out, submenu Scene, dan submenu Source. Source internal `aeria_advanceddisplay_canvas_source` sengaja disembunyikan dari submenu Source untuk mengurangi risiko recursive loop.
+
+Setiap sumber memiliki:
+
+- **Input transform**: `x`, `y`, `width`, `height`, `crop_left/top/right/bottom`, `rotation`, `flip_h`, `flip_v`, `opacity`.
+- **Output transform** (terutama untuk Frame): `edit_mode`, `pos_x/y`, `width/height`, `scale_x/y`, `rotation`, `flip_h/v`, 4 corner point, `subdivisionX/Y`, dan `grid_points`.
+- Status `visible` dan `locked`.
+
+### Tab Canvas Input dan Canvas Output
+
+- **Canvas Input**: menampilkan komposit sumber; frame ditampilkan sebagai area potongan. Handle distribusi, rotasi, crop, dan snapping tersedia di viewport.
+- **Canvas Output**: menampilkan hasil pemetaan frame.
+  - **Edit Point**: menarik 4 titik sudut atau titik grid.
+  - **Transform**: bounding box untuk posisi, skala, dan rotasi output.
+
+Subdivision X/Y dapat diatur `1`–`32`. Nilai `> 1` memakai mesh; nilai `1` memakai homografi 4 titik.
+
+### Homografi dan mesh
+
+- Untuk `subdivisionX == 1 && subdivisionY == 1`, plugin menyelesaikan matriks homografi `3x3` dari 4 titik sudut, lalu menginversnya. Shader `homography_warp.effect` memetakan tiap piksel output kembali ke UV input.
+- Untuk subdivision lebih besar, `mesh_warp.effect` menggambar grid dari `grid_points`. Tiap sel grid dipecah lagi menjadi `6x6` mikro-segment agar tekukan lebih halus.
+- Shader juga punya versi inline di `canvas-source-obs.cpp` sebagai fallback bila file `.effect` gagal dikompilasi.
+
+### TestCard
+
+TestCard menggambar:
+
+- pola checker dengan warna primer/sekunder,
+- 12 warna otomatis berdasarkan urutan TestCard dalam canvas,
+- preset ukuran kabinet `80`, `104`, `128`, `192` px atau custom,
+- diagonal crosshair,
+- lingkaran tengah,
+- label nama, ukuran, dan posisi XY.
+
+### Projector
+
+- **Start Output Projector** memanggil `obs_frontend_open_projector("Source", monitor, nullptr, namaSource)`.
+- **Start Window Projector** memakai monitor `-1`.
+- Ganti monitor saat projector aktif akan menutup projector lama lalu membuka projector baru.
+- Menu Tools:
+  - `Advanced Display` — membuka editor,
+  - `Start Advanced Display` — membuka semua projector fullscreen yang monitornya `>= 0`,
+  - `Stop Advanced Display` — menutup semua projector yang dilacak plugin.
+
+> Sejak `v0.2.9`, `ProjectorManager` menyimpan pointer ke jendela projector OBS yang dibuka plugin dan memanggil `close()` saat Stop. Jika pengguna menutup projector secara manual, state internal ikut dibersihkan lewat sinyal `destroyed`.
+
+### Shortcut editor
+
+| Shortcut | Fungsi |
+|---|---|
+| `Ctrl+Z` / `Ctrl+Y`, `Ctrl+Shift+Z` | Undo / Redo |
+| `Ctrl+C`, `Ctrl+V`, `Ctrl+D` | Copy, Paste, Duplicate source |
+| `Ctrl+R` | Reset transform |
+| `Ctrl+F` | Fit to screen |
+| `Ctrl+E` | Center in canvas |
+| `Delete` / `Backspace` | Hapus seleksi |
+| Arrow keys | Geser 1 px |
+| `Shift` + arrow | Geser 10 px |
+| `Space` + drag / tombol Hand | Pan canvas |
+| `Esc` | Batalkan drag / clear selection |
+| `Ctrl` saat drag | Nonaktifkan snapping sementara |
+
+---
+
+## Arsitektur singkat
+
+```text
+OBS frontend
+   |
+   +-- plugin-main.cpp ---------------- lifecycle, menu Tools, config.json
+          |
+          +-- DisplayModel (singleton) - source of truth + undo/redo + signals
+          |       |
+          |       +-- DisplaySerializer - JSON <-> structs
+          |
+          +-- CanvasSourceObs ---------- OBS source "aeria_advanceddisplay_canvas_source"
+          |       |
+          |       +-- RenderCanvasWithTexRender()
+          |       +-- HomographySolver / mesh shader / TestCard
+          |       +-- cycle guards + showing/active refcount
+          |
+          +-- ProjectorManager --------- buka projector dari source canvas
+          +-- VideoFeedCapture --------- refcount source untuk preview editor
+
+Qt editor (AdvancedDisplayWindow)
+   |
+   +-- CanvasListWidget / SourcesListWidget
+   +-- CanvasSettingsPanel / SourcesSettingsPanel
+   +-- InteractiveViewport ------------ obs_display + GPU overlay, bukan CPU readback
+```
+
+### File penting
+
+| Area | File |
+|---|---|
+| Entry point | `src/plugin-main.cpp` |
+| Tipe data | `src/core/display-types.hpp` |
+| Model & CRUD | `src/core/display-model.hpp/.cpp` |
+| Serializer | `src/core/display-serializer.hpp/.cpp` |
+| Render OBS source | `src/render/canvas-source-obs.hpp/.cpp` |
+| Matematika homografi | `src/render/homography-solver.hpp/.cpp` |
+| Projector | `src/render/projector-manager.hpp/.cpp` |
+| Refcount preview | `src/render/video-feed-capture.hpp/.cpp` |
+| Jendela editor | `src/frontend/advanced-display-window.cpp` |
+| Viewport interaktif | `src/frontend/interactive-viewport.cpp` |
+| Panel-list UI | `src/frontend/canvas-list-widget.cpp`, `sources-list-widget.cpp` |
+| Panel settings | `src/frontend/canvas-settings-panel.cpp`, `sources-settings-panel.cpp` |
+| Tema/gaya | `src/frontend/style-constants.hpp` |
+| Shader | `data/shaders/*.effect` |
+| Locale | `data/locale/en-US.ini` |
+
+---
+
+## Alur penggunaan
+
+1. Buka **Tools > Advanced Display**.
+2. Klik **+** pada *Virtual Canvas* untuk membuat canvas. Jika belum ada canvas, viewport menampilkan pesan `No Virtual Canvas — Click '+' to create one`.
+3. Atur resolusi di panel **Canvas Settings**.
+4. Klik **+** pada *Canvas Sources*:
+   - tambahkan Program Out / Scene / Source sebagai input;
+   - tambahkan Frame sebagai zona potongan output.
+5. Di tab **Canvas Input**, atur posisi, ukuran, rotasi, crop, dan flip sumber. Area Frame menentukan bagian mana dari komposit yang dipetakan.
+6. Di tab **Canvas Output**:
+   - pilih **Edit Point** untuk menarik sudut/titik grid;
+   - pilih **Transform** untuk mengubah bounding box frame;
+   - naikkan `Sub X`/`Sub Y` untuk mapping melengkung.
+7. Pilih monitor pada **Output Projector**, lalu klik **Start Output Projector** atau **Start Window Projector**.
+8. Klik **Save & Close**. Config ditulis ke file plugin.
+9. Untuk show berikutnya, pakai **Tools > Start Advanced Display**.
+
+Perilaku tambahan:
+
+- **Cancel** mengembalikan model dari snapshot JSON yang diambil saat editor dibuka.
+- **Save & Close**, `closeEvent`, `hideEvent`, scene-collection cleanup, exit, dan unload melepaskan refcount preview editor.
+- Perubahan tema OBS memicu repolish widget dan refresh warna overlay viewport.
+
+---
+
+## Build dari source
+
+### Kebutuhan sesuai `buildspec.json`
+
+- Windows x64
+- CMake `3.28...3.30`
+- C++20
+- OBS sources `31.1.1`
+- Prebuilt obs-deps `2025-07-11`
+- Qt6 `2025-07-11` dengan komponen `Core`, `Widgets`, `Gui`
+- `libobs` dan `obs-frontend-api`
+
+`CMakeLists.txt` mengaktifkan `ENABLE_FRONTEND_API`, `ENABLE_QT`, `AUTOMOC`, `AUTOUIC`, dan `AUTORCC`.
+
+### Build otomatis
+
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\build_and_install.ps1
 ```
-Skrip ini akan secara otomatis:
-1. Menjalankan konfigurasi CMake dengan preset `windows-x64`.
-2. Mengompilasi library DLL dengan konfigurasi `RelWithDebInfo`.
-3. Memasang plugin ke OBS portable yang terdeteksi di workspace.
-4. Membuat 2 paket rilis ZIP di folder `dist/`.
+
+Skrip melakukan:
+
+1. `cmake --preset windows-x64`
+2. `cmake --build --preset windows-x64 --config RelWithDebInfo`
+3. Install ke OBS portable yang terdeteksi
+4. Buat dua ZIP di `dist/`
+
+Versi ZIP yang dihasilkan working tree ini:
+
+- `aeria-advanceddisplay-v0.2.9-windows-x64.zip`
+- `aeria-advanceddisplay-v0.2.9-programdata-x64.zip`
+
+### Path instalasi
+
+Layout modern/OBS 33+:
+
+```text
+<obs-root>\plugins\aeria-advanceddisplay\aeria-advanceddisplay.dll
+<obs-root>\plugins\aeria-advanceddisplay\data\locale\
+<obs-root>\plugins\aeria-advanceddisplay\data\shaders\
+```
+
+Skrip juga mencerminkan data ke:
+
+```text
+<obs-root>\data\obs-plugins\aeria-advanceddisplay\
+```
+
+Layout legacy:
+
+```text
+<obs-root>\obs-plugins\64bit\aeria-advanceddisplay.dll
+<obs-root>\data\obs-plugins\aeria-advanceddisplay\
+```
+
+> `build_and_install.ps1` masih mengasumsikan workspace `D:\PROJECT\AERIA CREATIVE\OBS PLUGIN BY AERIA CREATIVE` dan folder portable `OBS-Studio-33.0.1-Windows-x64`, dengan fallback ke folder `OBS-Studio-*-Windows-x64` terbaru. Sesuaikan bila dipakai di mesin lain.
 
 ---
 
-## 📄 Lisensi & Kredit
+## Konfigurasi
 
-- **Author**: Aeria Creative
-- **Repository**: [github.com/aeriacreative](https://github.com/aeriacreative)
-- **Website**: [linktr.ee/aeriacreative](https://linktr.ee/aeriacreative)
-- **Credit**: Aeria Advanced Display (github.com/aeriacreative)
+File config berada di path yang diberikan `obs_module_config_path("config.json")` dan ditulis memakai `obs_data_save_json_safe(..., "tmp", "bak")`.
+
+Ringkasan schema:
+
+```jsonc
+{
+  "active_canvas_id": "canvas_1",
+  "snapping_enabled": true,
+  "snap_distance": 10.0,
+  "canvases": [
+    {
+      "id": "canvas_1",
+      "name": "Canvas Utama",
+      "width": 1920,
+      "height": 1080,
+      "projector_monitor": -1,
+      "window_projector_open": false,
+      "sources": [
+        {
+          "id": "source_1",
+          "name": "Program Out",
+          "type": 1,
+          "target_name": "",
+          "visible": true,
+          "locked": false,
+          "input": {
+            "x": 0, "y": 0, "width": 1920, "height": 1080,
+            "crop_left": 0, "crop_top": 0,
+            "crop_right": 0, "crop_bottom": 0,
+            "rotation": 0, "flip_h": false, "flip_v": false,
+            "opacity": 1.0
+          },
+          "testcard": {
+            "auto_color": true,
+            "color1": 4278258832,
+            "color2": 4278249504,
+            "cabinet_w": 128,
+            "cabinet_h": 128,
+            "cabinet_custom": false,
+            "show_label": true,
+            "label_scale": 1.0
+          },
+          "output": {
+            "edit_mode": 1,
+            "pos_x": 0, "pos_y": 0,
+            "width": 1920, "height": 1080,
+            "scale_x": 1, "scale_y": 1,
+            "rotation": 0, "flip_h": false, "flip_v": false,
+            "subdivision_x": 1, "subdivision_y": 1,
+            "subdivision": 1,
+            "corners": [
+              { "x": 0, "y": 0 },
+              { "x": 1920, "y": 0 },
+              { "x": 1920, "y": 1080 },
+              { "x": 0, "y": 1080 }
+            ],
+            "grid_points": []
+          }
+        }
+      ]
+    }
+  ]
+}
+```
+
+Catatan schema:
+
+- `testcard` hanya ditulis/dibaca untuk source bertipe `5`.
+- `subdivision` adalah field legacy untuk kompatibilitas; render memakai `subdivision_x` dan `subdivision_y`.
+- `grid_points` berisi `(subdivision_x + 1) * (subdivision_y + 1)` titik.
+- Jika `canvases` kosong, serializer mengembalikan config default dengan `canvases` kosong pula.
+- `DisplayConfig::last_export_dir` ada di struct, tetapi belum diserialisasi atau dipakai UI.
+
+---
+
+## Render pipeline
+
+1. `CanvasSourceVideoRender` mengambil snapshot canvas dan memasang guard siklus.
+2. `RenderCanvasWithTexRender` membuat render target offscreen.
+3. Zona input dirender ke tekstur komposit. Crop memakai tekstur crop sementara per kedalaman; rotasi/flip memakai matriks OBS.
+4. Zona Frame mengambil UV dari `input.x/y/width/height`, lalu:
+   - subdivision `1x1` → inverse homography + `homography_warp.effect`;
+   - subdivision `>1` → grid mesh + `mesh_warp.effect`;
+   - tidak ada Frame → komposit langsung digambar penuh.
+5. `InteractiveViewport` menampilkan:
+   - tab Input: komponen input langsung dengan scissor ke batas canvas;
+   - tab Output: pipeline lengkap lewat tekstur preview;
+   - overlay UI: border, selection box, handle, pin, grid, snap guide, marquee, dan label, semuanya digambar lewat `obs_display` pada graphics thread.
+
+Pengaman recursive render:
+
+- `kMaxRenderDepth = 8`
+- thread-local set untuk canvas ID, OBS source, texrender, dan context
+- `DoesObsSourceContainBlockedCanvas` melakukan traversal untuk mendeteksi siklus
+- peringatan siklus hanya dicatat sekali per pasangan owner/target
+
+---
+
+## Lokalisasi
+
+`OBS_MODULE_USE_DEFAULT_LOCALE(PLUGIN_NAME, "en-US")` dideklarasikan dan `data/locale/en-US.ini` berisi string menu/judul. Namun belum ada pemanggilan `obs_module_text()` di source. Sebagian besar label UI masih hard-coded di C++, termasuk string campuran Inggris dan Indonesia pada panel TestCard.
+
+---
+
+## Keterbatasan yang sudah teridentifikasi
+
+- Stop projector hanya menutup jendela projector yang dibuka/dilacak plugin; projector yang dibuka manual langsung dari OBS tidak diklaim.
+- Config tanpa canvas sekarang aman: `active_canvas_id` dikosongkan dan tidak ada akses `canvases[0]`.
+- Urutan render input pada komposit final dibalik, sedangkan preview Input masih maju; z-order perlu diverifikasi.
+- `window_projector_open` tersimpan tetapi tidak di-restore otomatis.
+- Build script terikat pada path workspace lokal tertentu.
+- Lokalisasi belum dipakai oleh UI.
+
+Analisis teknis lengkap dan titik intervensi ada di `Agent.md`.
+
+---
+
+## Kredit
+
+- Author: **Aeria Creative**
+- Repository: [github.com/aeriacreative](https://github.com/aeriacreative)
+- Website: [linktr.ee/aeriacreative](https://linktr.ee/aeriacreative)
