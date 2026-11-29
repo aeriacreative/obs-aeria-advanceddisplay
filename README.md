@@ -41,6 +41,11 @@ Fokus: membereskan temuan T3–T9.
 - **T8 (Cancel)** Tombol Cancel menulis ulang config yang direstore ke disk, sehingga perubahan yang batal tidak ikut tersimpan.
 - **T9 (build script)** `build_and_install.ps1` tidak lagi hard-coded: auto-deteksi folder OBS (menelusuri ke atas), versi dibaca dari `buildspec.json`, plus parameter `-ObsDir`, `-Version`, `-WorkspaceRoot`.
 
+### Improvisasi (v0.3.0)
+
+- **Frame terkunci di Canvas Output** — saat tab **Canvas Output** aktif (mode *Transform* maupun *Edit Point*), badan frame tidak bisa digeser dengan drag. Seleksi, handle resize/rotate, dan edit titik sudut/subdivision tetap berfungsi.
+- **Tombol Reset Subdivision** — tombol baru di panel **Sources Settings**, tepat di bawah **Reset Perspective**. Fungsinya mengembalikan titik-titik subdivision ke posisi default (interpolasi bilinear dari corner) tanpa mengubah perspective maupun jumlah subdivision; berguna untuk membatalkan pengeditan titik mesh yang keliru.
+
 ---
 
 ## Perubahan v0.2.9

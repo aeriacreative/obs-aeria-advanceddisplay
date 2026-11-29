@@ -244,11 +244,18 @@ void SourcesSettingsPanel::SetupOutputPage() {
     layout->addWidget(cornersBox);
 
     // Reset Perspective Button
-    btnResetWarp_ = new QPushButton("Reset Perspective", outputPage_);
+    btnResetWarp_ = new QPushButton(obs_module_text("ResetPerspective"), outputPage_);
     btnResetWarp_->setFixedHeight(26);
     btnResetWarp_->setCursor(Qt::PointingHandCursor);
     connect(btnResetWarp_, &QPushButton::clicked, this, &SourcesSettingsPanel::OnResetPerspective);
     layout->addWidget(btnResetWarp_);
+
+    // Reset Subdivision Button
+    btnResetSubdiv_ = new QPushButton(obs_module_text("ResetSubdivision"), outputPage_);
+    btnResetSubdiv_->setFixedHeight(26);
+    btnResetSubdiv_->setCursor(Qt::PointingHandCursor);
+    connect(btnResetSubdiv_, &QPushButton::clicked, this, &SourcesSettingsPanel::OnResetSubdivision);
+    layout->addWidget(btnResetSubdiv_);
 
     // Flip Output Buttons (membalik konten dalam frame, bukan frame itu sendiri)
     auto* flipOutBox = new QWidget(outputPage_);
@@ -717,6 +724,21 @@ void SourcesSettingsPanel::OnResetPerspective() {
     if (!src || !canvas || src->locked) return;
 
     src->output.ResetCorners(src->input.width, src->input.height, src->input.x, src->input.y);
+    DisplayModel::Instance().UpdateSourceOutput(canvas->id, src->id, src->output);
+    RefreshPanel();
+}
+
+void SourcesSettingsPanel::OnResetSubdivision() {
+    auto* src = DisplayModel::Instance().GetSelectedSource();
+    auto* canvas = DisplayModel::Instance().GetActiveCanvas();
+    if (!src || !canvas || src->locked) return;
+    if (src->output.subdivisionX <= 1 && src->output.subdivisionY <= 1) return;
+
+    // Re-derive the subdivision mesh from the current corners (default bilinear
+    // positions), discarding manual grid-point edits while keeping the perspective
+    // and the subdivision count.
+    DisplayModel::Instance().PushUndoState("Reset Subdivision");
+    src->output.RebuildGridPoints();
     DisplayModel::Instance().UpdateSourceOutput(canvas->id, src->id, src->output);
     RefreshPanel();
 }

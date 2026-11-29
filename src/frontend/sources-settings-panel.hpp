@@ -29,6 +29,7 @@ private slots:
     void OnOutputTransformChanged();
     void OnSubdivChanged();
     void OnResetPerspective();
+    void OnResetSubdivision();
     void OnOutputFlipChanged();
     void OnTestCardChanged();
 
@@ -65,6 +66,7 @@ private:
     QSpinBox* spinSubdivX_ = nullptr;      // columns
     QSpinBox* spinSubdivY_ = nullptr;      // rows
     QPushButton* btnResetWarp_ = nullptr;
+    QPushButton* btnResetSubdiv_ = nullptr;
     QPushButton* btnOutFlipH_ = nullptr;
     QPushButton* btnOutFlipV_ = nullptr;
 

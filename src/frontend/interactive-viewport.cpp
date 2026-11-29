@@ -2205,6 +2205,15 @@ void InteractiveViewport::mouseMoveEvent(QMouseEvent* event) {
         return;
     }
 
+    // Canvas Output: frames are frozen while editing (selection and handle
+    // resize/rotate still work, but a body drag must not move the frame).
+    if (activeTab == CanvasViewTab::Output && drag_mode_ == DragMode::MoveSource) {
+        active_snap_x_.clear();
+        active_snap_y_.clear();
+        SyncRenderState();
+        return;
+    }
+
     if (!drag_undo_pushed_) {
         std::string undoLabel = "Edit Transform";
         if (drag_mode_ == DragMode::MoveSource) undoLabel = isMultiDrag ? "Move Sources" : "Move Source";
