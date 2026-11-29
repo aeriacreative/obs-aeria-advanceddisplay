@@ -406,10 +406,11 @@ namespace {
                                 const QColor& selectRed,
                                 const QColor& cropGreen,
                                 bool showHandles = true) {
-        float cropL = cropInfo ? (cropInfo->flip_h ? cropInfo->crop_right : cropInfo->crop_left) : 0.0f;
-        float cropR = cropInfo ? (cropInfo->flip_h ? cropInfo->crop_left : cropInfo->crop_right) : 0.0f;
-        float cropT = cropInfo ? (cropInfo->flip_v ? cropInfo->crop_bottom : cropInfo->crop_top) : 0.0f;
-        float cropB = cropInfo ? (cropInfo->flip_v ? cropInfo->crop_top : cropInfo->crop_bottom) : 0.0f;
+        // The crop boundary is drawn by the caller as a single green line.
+        // Keeping the selection border red avoids drawing a second green line
+        // on the cropped (outer) edge.
+        (void)cropInfo;
+        (void)cropGreen;
 
         QColor boxCol = selectRed;
         if (locked) {
@@ -417,24 +418,21 @@ namespace {
         }
 
         float lineThick = 1.6f * pxToCanvas;
-        float cropThick = 2.2f * pxToCanvas;
         float dashLen = 6.0f * pxToCanvas;
         float gapLen = 4.0f * pxToCanvas;
 
-        auto drawEdge = [&](const QPointF& a, const QPointF& b, bool cropped) {
-            if (cropped && !locked) {
-                DrawDashedLineGPU(a, b, cropThick, dashLen, gapLen, cropGreen, 1.0f);
-            } else if (locked) {
+        auto drawEdge = [&](const QPointF& a, const QPointF& b) {
+            if (locked) {
                 DrawDashedLineGPU(a, b, lineThick, dashLen, gapLen, boxCol, 0.85f);
             } else {
                 DrawLineGPU(a, b, lineThick, boxCol, 1.0f);
             }
         };
 
-        drawEdge(rect.topLeft(), rect.topRight(), cropT > 0.5f);
-        drawEdge(rect.topRight(), rect.bottomRight(), cropR > 0.5f);
-        drawEdge(rect.bottomRight(), rect.bottomLeft(), cropB > 0.5f);
-        drawEdge(rect.bottomLeft(), rect.topLeft(), cropL > 0.5f);
+        drawEdge(rect.topLeft(), rect.topRight());
+        drawEdge(rect.topRight(), rect.bottomRight());
+        drawEdge(rect.bottomRight(), rect.bottomLeft());
+        drawEdge(rect.bottomLeft(), rect.topLeft());
 
         if (locked || !showHandles) return;
 
@@ -1094,18 +1092,17 @@ void InteractiveViewport::RenderOnGraphicsThread(uint32_t cx, uint32_t cy) {
                         float innerT = selIn->input.flip_v ? ty + cB : ty + cT;
                         float innerB = selIn->input.flip_v ? ty + selIn->input.height - cT : ty + selIn->input.height - cB;
                         float ict = 1.8f * pxToCanvas;
-                        float dl  = 5.0f * pxToCanvas;
-                        float gl  = 3.0f * pxToCanvas;
                         gs_matrix_push();
                         gs_matrix_translate3f(selIn->input.x + selIn->input.width * 0.5f,
                                              selIn->input.y + selIn->input.height * 0.5f, 0.0f);
                         if (std::fabs(selIn->input.rotation) > 0.01f)
                             gs_matrix_rotaa4f(0.0f, 0.0f, 1.0f, RAD(selIn->input.rotation));
-                        // 4 sisi inner crop rect (selalu hijau, dashed)
-                        if (hasCropT) DrawDashedLineGPU({innerL, innerT}, {innerR, innerT}, ict, dl, gl, st.cropGreen, 1.0f);
-                        if (hasCropB) DrawDashedLineGPU({innerL, innerB}, {innerR, innerB}, ict, dl, gl, st.cropGreen, 1.0f);
-                        if (hasCropL) DrawDashedLineGPU({innerL, innerT}, {innerL, innerB}, ict, dl, gl, st.cropGreen, 1.0f);
-                        if (hasCropR) DrawDashedLineGPU({innerR, innerT}, {innerR, innerB}, ict, dl, gl, st.cropGreen, 1.0f);
+                        // 4 sisi inner crop rect: satu garis hijau solid per sisi
+                        // yang ter-crop (bukan dashed, dan tidak digandakan di tepi luar).
+                        if (hasCropT) DrawLineGPU({innerL, innerT}, {innerR, innerT}, ict, st.cropGreen, 1.0f);
+                        if (hasCropB) DrawLineGPU({innerL, innerB}, {innerR, innerB}, ict, st.cropGreen, 1.0f);
+                        if (hasCropL) DrawLineGPU({innerL, innerT}, {innerL, innerB}, ict, st.cropGreen, 1.0f);
+                        if (hasCropR) DrawLineGPU({innerR, innerT}, {innerR, innerB}, ict, st.cropGreen, 1.0f);
                         gs_matrix_pop();
                     }
                 }
