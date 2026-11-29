@@ -406,11 +406,10 @@ namespace {
                                 const QColor& selectRed,
                                 const QColor& cropGreen,
                                 bool showHandles = true) {
-        // The crop boundary is drawn by the caller as a single green line.
-        // Keeping the selection border red avoids drawing a second green line
-        // on the cropped (outer) edge.
-        (void)cropInfo;
-        (void)cropGreen;
+        float cropL = cropInfo ? (cropInfo->flip_h ? cropInfo->crop_right : cropInfo->crop_left) : 0.0f;
+        float cropR = cropInfo ? (cropInfo->flip_h ? cropInfo->crop_left : cropInfo->crop_right) : 0.0f;
+        float cropT = cropInfo ? (cropInfo->flip_v ? cropInfo->crop_bottom : cropInfo->crop_top) : 0.0f;
+        float cropB = cropInfo ? (cropInfo->flip_v ? cropInfo->crop_top : cropInfo->crop_bottom) : 0.0f;
 
         QColor boxCol = selectRed;
         if (locked) {
@@ -418,21 +417,26 @@ namespace {
         }
 
         float lineThick = 1.6f * pxToCanvas;
+        float cropThick = 2.2f * pxToCanvas;
         float dashLen = 6.0f * pxToCanvas;
         float gapLen = 4.0f * pxToCanvas;
 
-        auto drawEdge = [&](const QPointF& a, const QPointF& b) {
-            if (locked) {
+        // Tepi sumber yang ter-crop ditandai garis hijau putus-putus sebagai
+        // penanda crop. Tidak ada garis tambahan di batas crop (tengah).
+        auto drawEdge = [&](const QPointF& a, const QPointF& b, bool cropped) {
+            if (cropped && !locked) {
+                DrawDashedLineGPU(a, b, cropThick, dashLen, gapLen, cropGreen, 1.0f);
+            } else if (locked) {
                 DrawDashedLineGPU(a, b, lineThick, dashLen, gapLen, boxCol, 0.85f);
             } else {
                 DrawLineGPU(a, b, lineThick, boxCol, 1.0f);
             }
         };
 
-        drawEdge(rect.topLeft(), rect.topRight());
-        drawEdge(rect.topRight(), rect.bottomRight());
-        drawEdge(rect.bottomRight(), rect.bottomLeft());
-        drawEdge(rect.bottomLeft(), rect.topLeft());
+        drawEdge(rect.topLeft(), rect.topRight(), cropT > 0.5f);
+        drawEdge(rect.topRight(), rect.bottomRight(), cropR > 0.5f);
+        drawEdge(rect.bottomRight(), rect.bottomLeft(), cropB > 0.5f);
+        drawEdge(rect.bottomLeft(), rect.topLeft(), cropL > 0.5f);
 
         if (locked || !showHandles) return;
 
@@ -1065,48 +1069,9 @@ void InteractiveViewport::RenderOnGraphicsThread(uint32_t cx, uint32_t cy) {
             DrawObsSelectionBoxGPU(localRect, &selIn->input, selIn->locked, true,
                                    pxToCanvas, st.selectRed, st.cropGreen, showIndivHandles);
             gs_matrix_pop();
-
-            // Gambar inner crop rect (garis hijau yang menunjukkan area yang terlihat setelah crop)
-            if (!selIn->locked && !IsFrameType(selIn->type) && !IsTestCardType(selIn->type)) {
-                bool hasCropL = selIn->input.crop_left   > 0.5f;
-                bool hasCropR = selIn->input.crop_right  > 0.5f;
-                bool hasCropT = selIn->input.crop_top    > 0.5f;
-                bool hasCropB = selIn->input.crop_bottom > 0.5f;
-                bool hasCrop = hasCropL || hasCropR || hasCropT || hasCropB;
-                if (hasCrop) {
-                    float nW = 0.0f, nH = 0.0f;
-                    GetSourceNativeSize(*selIn, canvas, nW, nH);
-                    if (nW > 0.0f && nH > 0.0f) {
-                        float scaleX = selIn->input.width  / nW;
-                        float scaleY = selIn->input.height / nH;
-                        float cL = std::clamp(selIn->input.crop_left,   0.0f, nW - 1.0f) * scaleX;
-                        float cR = std::clamp(selIn->input.crop_right,  0.0f, nW - selIn->input.crop_left - 1.0f) * scaleX;
-                        float cT = std::clamp(selIn->input.crop_top,    0.0f, nH - 1.0f) * scaleY;
-                        float cB = std::clamp(selIn->input.crop_bottom, 0.0f, nH - selIn->input.crop_top - 1.0f) * scaleY;
-                        // Inner crop rect dalam koordinat local (terpusat di 0,0)
-                        float lx = -selIn->input.width * 0.5f;
-                        float ty = -selIn->input.height * 0.5f;
-                        // Flip-aware
-                        float innerL = selIn->input.flip_h ? lx + cR : lx + cL;
-                        float innerR = selIn->input.flip_h ? lx + selIn->input.width - cL : lx + selIn->input.width - cR;
-                        float innerT = selIn->input.flip_v ? ty + cB : ty + cT;
-                        float innerB = selIn->input.flip_v ? ty + selIn->input.height - cT : ty + selIn->input.height - cB;
-                        float ict = 1.8f * pxToCanvas;
-                        gs_matrix_push();
-                        gs_matrix_translate3f(selIn->input.x + selIn->input.width * 0.5f,
-                                             selIn->input.y + selIn->input.height * 0.5f, 0.0f);
-                        if (std::fabs(selIn->input.rotation) > 0.01f)
-                            gs_matrix_rotaa4f(0.0f, 0.0f, 1.0f, RAD(selIn->input.rotation));
-                        // 4 sisi inner crop rect: satu garis hijau solid per sisi
-                        // yang ter-crop (bukan dashed, dan tidak digandakan di tepi luar).
-                        if (hasCropT) DrawLineGPU({innerL, innerT}, {innerR, innerT}, ict, st.cropGreen, 1.0f);
-                        if (hasCropB) DrawLineGPU({innerL, innerB}, {innerR, innerB}, ict, st.cropGreen, 1.0f);
-                        if (hasCropL) DrawLineGPU({innerL, innerT}, {innerL, innerB}, ict, st.cropGreen, 1.0f);
-                        if (hasCropR) DrawLineGPU({innerR, innerT}, {innerR, innerB}, ict, st.cropGreen, 1.0f);
-                        gs_matrix_pop();
-                    }
-                }
-            }
+            // Penanda crop tidak digambar sebagai garis di tengah (batas crop).
+            // Sebagai gantinya, tepi sumber yang ter-crop ditandai garis hijau
+            // putus-putus langsung di tepi kotak sumber (lihat DrawObsSelectionBoxGPU).
         }
 
         if (totalSel > 1) {
