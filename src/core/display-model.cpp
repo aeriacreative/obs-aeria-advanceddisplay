@@ -282,8 +282,25 @@ bool DisplayModel::RenameCanvas(const std::string& id, const std::string& newNam
         }
     }
     if (renamed) {
+        // Virtual Canvas source yang mereferensikan canvas ini ikut memakai nama baru.
+        std::vector<std::string> dependentSourceIds;
+        {
+            std::lock_guard<std::recursive_mutex> lock(config_mutex_);
+            for (auto& c : config_.canvases) {
+                for (auto& s : c.sources) {
+                    if (s.type == SourceType::Canvas && s.target_name == id) {
+                        s.name = newName;
+                        dependentSourceIds.push_back(s.id);
+                    }
+                }
+            }
+        }
         emit CanvasListChanged();
         emit ConfigChanged();
+        emit SourceListChanged();
+        for (const auto& sid : dependentSourceIds) {
+            emit SourceTransformChanged(sid);
+        }
         return true;
     }
     return false;
@@ -554,6 +571,18 @@ std::string DisplayModel::AddSource(const std::string& canvasId, SourceType type
         cs.input.y = 0.0f;
         cs.input.width = static_cast<float>(canvas->width);
         cs.input.height = static_cast<float>(canvas->height);
+
+        // Virtual Canvas source: default seukuran (tidak di-stretch) canvas sumber,
+        // diletakkan di tengah canvas pemilik.
+        if (type == SourceType::Canvas && !targetName.empty()) {
+            VirtualCanvas target;
+            if (GetCanvasSnapshot(targetName, target) && target.width > 0 && target.height > 0) {
+                cs.input.width = static_cast<float>(target.width);
+                cs.input.height = static_cast<float>(target.height);
+                cs.input.x = (static_cast<float>(canvas->width) - cs.input.width) * 0.5f;
+                cs.input.y = (static_cast<float>(canvas->height) - cs.input.height) * 0.5f;
+            }
+        }
         cs.output.ResetCorners(static_cast<float>(canvas->width), static_cast<float>(canvas->height));
 
         // Organization rule:

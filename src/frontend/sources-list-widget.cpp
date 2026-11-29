@@ -274,7 +274,7 @@ void SourcesListWidget::RefreshList() {
     for (size_t i = 0; i < inputs.size(); ++i) {
         auto* in = inputs[i];
         QString label = QString::fromStdString(in->name);
-        if (!in->target_name.empty() && in->target_name != in->name) {
+        if (in->type != SourceType::Canvas && !in->target_name.empty() && in->target_name != in->name) {
             label += " (" + QString::fromStdString(in->target_name) + ")";
         }
         auto* item = new QListWidgetItem(inputsList_);

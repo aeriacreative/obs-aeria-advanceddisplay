@@ -166,8 +166,8 @@ void SourcesSettingsPanel::SetupInputPage() {
     crfGrid->addWidget(flipBox, 5, 1);
     crfGrid->setRowStretch(6, 1);
 
-    grid->addWidget(cropRotFlipWidget_, 4, 0, 1, 2);
-    grid->setRowStretch(5, 1);
+    grid->addWidget(cropRotFlipWidget_, 5, 0, 1, 2);
+    grid->setRowStretch(6, 1);
 
     stackWidget_->addWidget(inputPage_);
 }
