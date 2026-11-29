@@ -39,6 +39,12 @@ inline bool IsTestCardType(SourceType type) {
     return type == SourceType::TestCard;
 }
 
+// CanvasFeed: sumber gambar dari Virtual Canvas lain (SourceType::Canvas).
+enum class CanvasFeed {
+    Input = 0,   // Composite zona input saja (default)
+    Output = 1   // Hasil output (frame sudah di-warp)
+};
+
 inline bool IsInputOnlyType(SourceType type) {
     return !IsFrameType(type) && !IsTestCardType(type);
 }
@@ -259,6 +265,9 @@ struct CanvasSource {
     std::string target_name; // e.g. Scene name or Source name
     bool visible = true;
     bool locked = false;
+
+    // For SourceType::Canvas: pilih feed dari Virtual Canvas lain.
+    CanvasFeed canvas_feed = CanvasFeed::Input;
 
     InputTransform input;
     TestCardSettings testcard;

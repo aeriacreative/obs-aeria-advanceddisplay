@@ -938,14 +938,20 @@ technique Draw
         }
     }
 
-    // Gambar band gradient putih diagonal (x+y = konstanta) yang melintas rect [0,W]x[0,H].
-    // progress 0..1: 0 = di luar kiri-atas, 1 = di luar kanan-bawah.
+    // Band gradient putih yang melintas diagonal dari kiri-atas ke kanan-bawah.
+    // Kemiringan band mengikuti aspek rasio rect (tegak lurus diagonalnya).
+    // Profil sawtooth: 0% (transparan) -> 100% (putih), lalu terpotong tajam.
     static void DrawGradientBand(float W, float H, float progress) {
-        const float S = W + H;
-        const float bandHalf = S * 0.045f;           // tebal band (tipis)
-        const float center = -bandHalf + progress * (S + 2.0f * bandHalf);
+        if (W < 1.0f || H < 1.0f) return;
+        const float diag = std::sqrt(W * W + H * H);
+        const float a = W, b = H;          // s = a*x + b*y  (kemiringan ikut aspek rasio)
+        const float sMax = W * W + H * H;  // nilai s di sudut (W,H)
 
-        const int segments = 24;
+        const float bandPx = diag * 0.32f;              // lebar band (px, tegak lurus diagonal)
+        const float bandHalfS = bandPx * 0.5f * diag;   // konversi lebar px -> satuan s
+        const float center = -bandHalfS + progress * (sMax + 2.0f * bandHalfS);
+
+        const int segments = 32;
         std::vector<QPointF> rect = {
             QPointF(0, 0), QPointF(W, 0), QPointF(W, H), QPointF(0, H)
         };
@@ -955,14 +961,15 @@ technique Draw
         for (int i = 0; i < segments; ++i) {
             float u0 = (float)i / segments;
             float u1 = (float)(i + 1) / segments;
-            float c0 = center - bandHalf + u0 * (2.0f * bandHalf);
-            float c1 = center - bandHalf + u1 * (2.0f * bandHalf);
+            float c0 = center - bandHalfS + u0 * (2.0f * bandHalfS);
+            float c1 = center - bandHalfS + u1 * (2.0f * bandHalfS);
             float um = (u0 + u1) * 0.5f;
-            float alpha = (1.0f - std::fabs(2.0f * um - 1.0f)) * 0.55f; // profil triangular
+            // Sawtooth: naik 0 -> 1, lalu terpotong (ujung tajam, bukan memudar ke 0).
+            float alpha = um * 0.75f;
             if (alpha <= 0.001f) continue;
 
-            std::vector<QPointF> poly = ClipHalfPlane(rect, 1.0f, 1.0f, c0, true);
-            poly = ClipHalfPlane(poly, 1.0f, 1.0f, c1, false);
+            std::vector<QPointF> poly = ClipHalfPlane(rect, a, b, c0, true);
+            poly = ClipHalfPlane(poly, a, b, c1, false);
             DrawPolygonAlpha(poly, 1.0f, 1.0f, 1.0f, alpha);
         }
         gs_blend_state_pop();
@@ -1086,9 +1093,104 @@ technique Draw
             DrawGradientBand((float)canvas.width, (float)canvas.height, sweepProgress);
         }
     }
+    // Forward declaration (dipakai oleh helper feed di bawah).
+    void RenderInputSourceLayer(const CanvasSource& src, const std::string& ownerCanvasId,
+                                const gs_rect* restoreScissor);
+
+    static gs_texrender_t* s_canvasFeedTexRender[kMaxRenderDepth] = {};
+
+    // Render composite zona input dari Virtual Canvas lain ke tekstur
+    // (untuk SourceType::Canvas dengan feed = Input).
+    static gs_texture_t* RenderCanvasInputFeedTexture(const std::string& canvasId,
+                                                      uint32_t& outW, uint32_t& outH) {
+        outW = 0; outH = 0;
+        VirtualCanvas canvas;
+        if (!DisplayModel::Instance().GetCanvasSnapshot(canvasId, canvas)) return nullptr;
+        if (t_activeCanvasIds.count(canvas.id) > 0) return nullptr;
+        if (s_renderDepth >= kMaxRenderDepth) return nullptr;
+        outW = canvas.width; outH = canvas.height;
+        if (outW == 0 || outH == 0) return nullptr;
+
+        ScopedRenderDepth depthGuard(kMaxRenderDepth);
+        if (!depthGuard.entered) return nullptr;
+        ScopedCanvasGuard canvasGuard(canvas.id);
+        if (!canvasGuard.inserted) return nullptr;
+
+        int depthIdx = std::clamp(s_renderDepth, 0, kMaxRenderDepth - 1);
+        if (!s_canvasFeedTexRender[depthIdx]) {
+            s_canvasFeedTexRender[depthIdx] = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
+        }
+        gs_texrender_t* tr = s_canvasFeedTexRender[depthIdx];
+        if (!tr || t_activeTexRenders.count(tr) > 0) return nullptr;
+
+        gs_texture_t* tex = nullptr;
+        {
+            ScopedTexRenderGuard trGuard(tr);
+            if (!trGuard.inserted) return nullptr;
+            gs_texrender_reset(tr);
+            gs_set_scissor_rect(nullptr);
+            if (gs_texrender_begin(tr, outW, outH)) {
+                vec4 zero; vec4_set(&zero, 0.0f, 0.0f, 0.0f, 0.0f);
+                gs_clear(GS_CLEAR_COLOR, &zero, 0.0f, 0);
+                gs_ortho(0.0f, (float)outW, 0.0f, (float)outH, -100.0f, 100.0f);
+                gs_blend_state_push();
+                gs_reset_blend_state();
+                auto inputs = canvas.GetInputSources();
+                for (int i = (int)inputs.size() - 1; i >= 0; --i) {
+                    auto* s = inputs[i];
+                    if (!s) continue;
+                    if (IsTestCardType(s->type)) RenderTestCard(*s, canvas.id);
+                    else RenderInputSourceLayer(*s, canvas.id, nullptr);
+                }
+                gs_blend_state_pop();
+                gs_texrender_end(tr);
+                tex = gs_texrender_get_texture(tr);
+            }
+        }
+        return tex;
+    }
+
     void RenderInputSourceLayer(const CanvasSource& src, const std::string& ownerCanvasId,
                                 const gs_rect* restoreScissor = nullptr) {
         if (!src.visible) return;
+
+        // Virtual Canvas source dengan feed = Input: render composite input canvas lain.
+        if (src.type == SourceType::Canvas && src.canvas_feed == CanvasFeed::Input &&
+            !src.target_name.empty() && src.target_name != ownerCanvasId) {
+            uint32_t cw = 0, ch = 0;
+            gs_texture_t* feedTex = RenderCanvasInputFeedTexture(src.target_name, cw, ch);
+            if (feedTex && cw > 0 && ch > 0) {
+                gs_matrix_push();
+                gs_matrix_translate3f(src.input.x, src.input.y, 0.0f);
+                gs_matrix_translate3f(src.input.width * 0.5f, src.input.height * 0.5f, 0.0f);
+                if (std::fabs(src.input.rotation) > 0.01f)
+                    gs_matrix_rotaa4f(0.0f, 0.0f, 1.0f, RAD(src.input.rotation));
+                if (src.input.flip_h || src.input.flip_v)
+                    gs_matrix_scale3f(src.input.flip_h ? -1.0f : 1.0f, src.input.flip_v ? -1.0f : 1.0f, 1.0f);
+                gs_matrix_translate3f(-src.input.width * 0.5f, -src.input.height * 0.5f, 0.0f);
+
+                gs_effect_t* de = obs_get_base_effect(OBS_EFFECT_DEFAULT);
+                if (de) {
+                    gs_blend_state_push();
+                    gs_blend_function_separate(GS_BLEND_ONE, GS_BLEND_INVSRCALPHA, GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
+                    gs_eparam_t* img = gs_effect_get_param_by_name(de, "image");
+                    if (img) gs_effect_set_texture(img, feedTex);
+                    while (gs_effect_loop(de, "Draw")) {
+                        gs_render_start(false);
+                        gs_texcoord(0.0f, 0.0f, 0); gs_vertex2f(0.0f, 0.0f);
+                        gs_texcoord(1.0f, 0.0f, 0); gs_vertex2f(src.input.width, 0.0f);
+                        gs_texcoord(0.0f, 1.0f, 0); gs_vertex2f(0.0f, src.input.height);
+                        gs_texcoord(1.0f, 0.0f, 0); gs_vertex2f(src.input.width, 0.0f);
+                        gs_texcoord(1.0f, 1.0f, 0); gs_vertex2f(src.input.width, src.input.height);
+                        gs_texcoord(0.0f, 1.0f, 0); gs_vertex2f(0.0f, src.input.height);
+                        gs_render_stop(GS_TRIS);
+                    }
+                    gs_blend_state_pop();
+                }
+                gs_matrix_pop();
+            }
+            return;
+        }
 
         obs_source_t* targetSource = nullptr;
         bool shouldRelease = false;
@@ -1566,6 +1668,10 @@ void CanvasSourceObs::Shutdown() {
         if (s_cropTexRender[i]) {
             gs_texrender_destroy(s_cropTexRender[i]);
             s_cropTexRender[i] = nullptr;
+        }
+        if (s_canvasFeedTexRender[i]) {
+            gs_texrender_destroy(s_canvasFeedTexRender[i]);
+            s_canvasFeedTexRender[i] = nullptr;
         }
     }
     if (s_previewTexRender) {

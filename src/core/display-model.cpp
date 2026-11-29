@@ -697,6 +697,21 @@ void DisplayModel::UpdateSourceInput(const std::string& canvasId, const std::str
     }
 }
 
+void DisplayModel::UpdateSourceCanvasFeed(const std::string& canvasId, const std::string& sourceId, CanvasFeed feed) {
+    bool updated = false;
+    {
+        std::lock_guard<std::recursive_mutex> lock(config_mutex_);
+        auto* src = GetSourceById(canvasId, sourceId);
+        if (src && src->type == SourceType::Canvas) {
+            src->canvas_feed = feed;
+            updated = true;
+        }
+    }
+    if (updated) {
+        emit SourceTransformChanged(sourceId);
+    }
+}
+
 void DisplayModel::UpdateTestCardSettings(const std::string& canvasId, const std::string& sourceId, const TestCardSettings& tc) {
     bool updated = false;
     {

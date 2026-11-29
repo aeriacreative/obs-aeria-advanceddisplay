@@ -92,6 +92,30 @@ void SourcesSettingsPanel::SetupInputPage() {
     addRow(2, "Width:", spinInWidth_, 1.0);
     addRow(3, "Height:", spinInHeight_, 1.0);
 
+    // --- Canvas Feed (hanya untuk Virtual Canvas source) ---
+    canvasFeedWidget_ = new QWidget(inputPage_);
+    auto* cfLayout = new QHBoxLayout(canvasFeedWidget_);
+    cfLayout->setContentsMargins(0, 0, 0, 0);
+    cfLayout->setSpacing(6);
+    auto* lblFeed = new QLabel("Canvas Feed:", canvasFeedWidget_);
+    lblFeed->setMinimumWidth(90);
+    cfLayout->addWidget(lblFeed);
+    cbCanvasFeed_ = new QComboBox(canvasFeedWidget_);
+    cbCanvasFeed_->addItem("Canvas Input");
+    cbCanvasFeed_->addItem("Canvas Output");
+    cbCanvasFeed_->setFixedHeight(24);
+    cfLayout->addWidget(cbCanvasFeed_);
+    canvasFeedWidget_->setVisible(false);
+    grid->addWidget(canvasFeedWidget_, 4, 0, 1, 2);
+    connect(cbCanvasFeed_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int idx) {
+        if (updating_) return;
+        auto* s = DisplayModel::Instance().GetSelectedSource();
+        auto* c = DisplayModel::Instance().GetActiveCanvas();
+        if (!s || !c || s->type != SourceType::Canvas) return;
+        DisplayModel::Instance().UpdateSourceCanvasFeed(
+            c->id, s->id, (idx == 1) ? CanvasFeed::Output : CanvasFeed::Input);
+    });
+
     // --- Grup Crop/Rotation/Flip: hanya tampil untuk non-Frame source ---
     cropRotFlipWidget_ = new QWidget(inputPage_);
     auto* crfGrid = new QGridLayout(cropRotFlipWidget_);
@@ -507,6 +531,13 @@ void SourcesSettingsPanel::RefreshPanel() {
     // Tampilkan/sembunyikan grup Crop-Rotation-Flip berdasarkan tipe source
     bool isFrame = IsFrameType(src->type);
     cropRotFlipWidget_->setVisible(!isFrame && !isTestCard);
+    if (canvasFeedWidget_) {
+        bool isCanvasSource = (src->type == SourceType::Canvas);
+        canvasFeedWidget_->setVisible(isCanvasSource);
+        if (isCanvasSource) {
+            cbCanvasFeed_->setCurrentIndex(src->canvas_feed == CanvasFeed::Output ? 1 : 0);
+        }
+    }
     if (!isFrame) {
         spinInLeft_->setValue(src->input.crop_left);
         spinInTop_->setValue(src->input.crop_top);

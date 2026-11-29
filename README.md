@@ -73,7 +73,8 @@ Fokus: merombak Canvas Source **TestCard** agar berfungsi seperti *Test Pattern 
 ### Penyempurnaan (v0.3.1)
 - **Urutan layer dihormati** — TestCard mengikuti posisinya di daftar Sources; sumber (mis. Program Out) yang berada di atasnya tetap tampil menutupi pola.
 - **Lingkaran tengah inscribed** — radius = ½ sisi terpendek, sehingga lingkaran menyentuh tepi Frame.
-- **Motion Test (gradient sweep)** — band gradient putih tipis yang melintas diagonal dari kiri-atas ke kanan-bawah; sekali sapuan 5 detik, jeda 2 detik, lalu berulang. Bisa **Whole canvas** atau **Per frame**.
+- **Motion Test (gradient sweep)** — band gradient putih tipis yang melintas diagonal dari kiri-atas ke kanan-bawah; sekali sapuan 5 detik, jeda 2 detik, lalu berulang. Bisa **Whole canvas** atau **Per frame**. Kemiringan band mengikuti **aspek rasio** Frame/Canvas, lebar dinaikkan, dan profilnya **sawtooth** (0% → 100% lalu terpotong tajam) agar tepi layaknya garis.
+- **Virtual Canvas sebagai sumber** — menu **Virtual Canvas** di Add source; memilih canvas lain sebagai input (pengaturan seperti Program Out/Scene, plus pilihan **Canvas Feed**: `Canvas Input` (default) atau `Canvas Output`).
 - **UI full Bahasa Inggris** (label, tooltip, judul dialog).
 - Teks kredit di bawah editor: teks putih tipis **bisa diklik** (membuka github.com/aeriacreative).
 
@@ -107,11 +108,11 @@ Tipe sumber yang terdaftar di `SourceType`:
 | `0` | `Frame` | Atas | Potongan output/mapping |
 | `1` | `ProgramOut` | Bawah | Program output OBS; fallback ke scene aktif |
 | `2` | `Scene` | Bawah | Scene OBS berdasarkan nama |
-| `3` | `Canvas` | Bawah | Virtual Canvas lain berdasarkan ID/nama target |
+| `3` | `Canvas` | Bawah | Virtual Canvas lain (feed Input/Output, v0.3.1) |
 | `4` | `ObsSource` | Bawah | Source OBS berdasarkan nama |
 | `5` | `TestCard` | Bawah | Test pattern generator per-Frame (v0.3.1) |
 
-Menu **+** pada *Canvas Sources* menyediakan Frame, TestCard, Program Out, submenu Scene, dan submenu Source. Source internal `aeria_advanceddisplay_canvas_source` sengaja disembunyikan dari submenu Source untuk mengurangi risiko recursive loop.
+Menu **+** pada *Canvas Sources* menyediakan Frame, TestCard, Program Out, submenu **Virtual Canvas** (canvas lain; pilih feed **Canvas Input**/`Canvas Output` di Sources Settings), submenu Scene, dan submenu Source. Source internal `aeria_advanceddisplay_canvas_source` sengaja disembunyikan dari submenu Source untuk mengurangi risiko recursive loop.
 
 Setiap sumber memiliki:
 

@@ -356,6 +356,20 @@ void SourcesListWidget::PopulateAddMenu(QMenu* menu) {
         bfree(sceneNames);
     }
 
+    // 3b. Virtual Canvas (referensi canvas lain; input feed default)
+    auto* canvasSub = menu->addMenu("Virtual Canvas");
+    {
+        const DisplayConfig cfg = DisplayModel::Instance().GetConfigCopy();
+        for (const auto& c : cfg.canvases) {
+            if (c.id == canvas->id) continue;
+            canvasSub->addAction(QString::fromStdString(c.name),
+                                 [this, cid = canvas->id, tid = c.id, tname = c.name]() {
+                DisplayModel::Instance().AddSource(cid, SourceType::Canvas, tname, tid);
+            });
+        }
+        canvasSub->setEnabled(!canvasSub->actions().isEmpty());
+    }
+
     // 4. OBS Source (hide internal Aeria Virtual Canvas source to prevent recursive loops)
     auto* srcSub = menu->addMenu("Source");
     obs_enum_sources([](void* param, obs_source_t* source) -> bool {

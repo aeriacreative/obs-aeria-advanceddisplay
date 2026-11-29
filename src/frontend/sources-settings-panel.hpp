@@ -103,6 +103,10 @@ private:
     QCheckBox* chkTcGradient_ = nullptr;
     QComboBox* cbTcGradientScope_ = nullptr;
 
+    // Virtual Canvas source feed selector
+    QWidget* canvasFeedWidget_ = nullptr;
+    QComboBox* cbCanvasFeed_ = nullptr;
+
     bool updating_ = false;
 };
 

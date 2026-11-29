@@ -28,6 +28,9 @@ obs_data_t* DisplaySerializer::SaveToObsData(const DisplayConfig& config) {
             obs_data_set_string(sData, "name", src.name.c_str());
             obs_data_set_int(sData, "type", static_cast<int>(src.type));
             obs_data_set_string(sData, "target_name", src.target_name.c_str());
+            if (src.type == SourceType::Canvas) {
+                obs_data_set_int(sData, "canvas_feed", static_cast<int>(src.canvas_feed));
+            }
             obs_data_set_bool(sData, "visible", src.visible);
             obs_data_set_bool(sData, "locked", src.locked);
 
@@ -170,6 +173,10 @@ bool DisplaySerializer::LoadFromObsData(DisplayConfig& config, obs_data_t* data)
                     cs.name = sname ? sname : "Source";
                     cs.type = static_cast<SourceType>(obs_data_get_int(sData, "type"));
                     cs.target_name = starget ? starget : "";
+                    if (cs.type == SourceType::Canvas) {
+                        cs.canvas_feed = (obs_data_get_int(sData, "canvas_feed") == 1)
+                                             ? CanvasFeed::Output : CanvasFeed::Input;
+                    }
                     cs.visible = obs_data_has_user_value(sData, "visible") ? obs_data_get_bool(sData, "visible") : true;
                     cs.locked = obs_data_get_bool(sData, "locked");
 
