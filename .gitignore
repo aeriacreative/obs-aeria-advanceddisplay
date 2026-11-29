@@ -45,3 +45,7 @@ Desktop.ini
 # Internal notes & concepts
 AGENT.md
 .concept/
+
+# Local agent/tool config (may contain secrets such as API keys)
+opencode.json
+opencode.local.json
