@@ -81,6 +81,9 @@ struct TestCardSettings {
     bool draw_circle = true;
     bool show_label = true;
     float label_scale = 1.0f; // 0.5 .. 2.0
+    // Motion test: thin white gradient band sweeping diagonally (top-left -> bottom-right)
+    bool gradient_sweep = false;
+    bool gradient_per_frame = false; // false = whole canvas, true = per Frame
 };
 
 struct OutputTransform {

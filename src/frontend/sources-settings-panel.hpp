@@ -100,6 +100,8 @@ private:
     QCheckBox* chkTcCircle_ = nullptr;
     QCheckBox* chkTcShowLabel_ = nullptr;
     QSlider* sliderTcLabelScale_ = nullptr;
+    QCheckBox* chkTcGradient_ = nullptr;
+    QComboBox* cbTcGradientScope_ = nullptr;
 
     bool updating_ = false;
 };

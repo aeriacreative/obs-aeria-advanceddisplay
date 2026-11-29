@@ -268,20 +268,22 @@ void AdvancedDisplayWindow::SetupUI() {
 
     centerLayout->addWidget(bottomToolBar);
 
-    // Clickable Credit Link at the very bottom center
+    // Clickable credit link at the very bottom center: plain thin white text.
     auto* creditLabel = new QLabel(
-        "<a href='https://github.com/aeriacreative' style='text-decoration:none;'>"
+        "<a href='https://github.com/aeriacreative' style='text-decoration:none; color:#FFFFFF;'>"
         "Aeria Advanced Display (github.com/aeriacreative)</a>",
         centerCol
     );
     creditLabel->setTextFormat(Qt::RichText);
     creditLabel->setOpenExternalLinks(true);
     creditLabel->setAlignment(Qt::AlignCenter);
+    creditLabel->setCursor(Qt::PointingHandCursor);
+    creditLabel->setToolTip("Open github.com/aeriacreative");
     QFont cf = creditLabel->font();
     cf.setPointSize(8);
-    cf.setBold(true);
+    cf.setBold(false);
     creditLabel->setFont(cf);
-    creditLabel->setEnabled(false);
+    creditLabel->setStyleSheet("background: transparent; color: #FFFFFF;");
     centerLayout->addWidget(creditLabel);
 
     splitter->addWidget(centerCol);

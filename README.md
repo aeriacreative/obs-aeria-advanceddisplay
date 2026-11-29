@@ -70,6 +70,13 @@ Fokus: merombak Canvas Source **TestCard** agar berfungsi seperti *Test Pattern 
 - **Label Info** — checkbox tampilkan label + slider skala.
 - Skema lama (`auto_color`, `color1/color2`, `cabinet_w/h`) dibuang; config lama tetap dibaca (kompatibel lewat `cabinet_w` → `cabinet_size`).
 
+### Penyempurnaan (v0.3.1)
+- **Urutan layer dihormati** — TestCard mengikuti posisinya di daftar Sources; sumber (mis. Program Out) yang berada di atasnya tetap tampil menutupi pola.
+- **Lingkaran tengah inscribed** — radius = ½ sisi terpendek, sehingga lingkaran menyentuh tepi Frame.
+- **Motion Test (gradient sweep)** — band gradient putih tipis yang melintas diagonal dari kiri-atas ke kanan-bawah; sekali sapuan 5 detik, jeda 2 detik, lalu berulang. Bisa **Whole canvas** atau **Per frame**.
+- **UI full Bahasa Inggris** (label, tooltip, judul dialog).
+- Teks kredit di bawah editor: teks putih tipis **bisa diklik** (membuka github.com/aeriacreative).
+
 ---
 
 ## Perubahan v0.2.9

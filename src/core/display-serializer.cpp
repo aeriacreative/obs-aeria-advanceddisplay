@@ -58,6 +58,8 @@ obs_data_t* DisplaySerializer::SaveToObsData(const DisplayConfig& config) {
                 obs_data_set_bool(tcData, "draw_circle", src.testcard.draw_circle);
                 obs_data_set_bool(tcData, "show_label", src.testcard.show_label);
                 obs_data_set_double(tcData, "label_scale", src.testcard.label_scale);
+                obs_data_set_bool(tcData, "gradient_sweep", src.testcard.gradient_sweep);
+                obs_data_set_bool(tcData, "gradient_per_frame", src.testcard.gradient_per_frame);
                 obs_data_set_obj(sData, "testcard", tcData);
                 obs_data_release(tcData);
             }
@@ -212,6 +214,10 @@ bool DisplaySerializer::LoadFromObsData(DisplayConfig& config, obs_data_t* data)
                                 cs.testcard.show_label = obs_data_get_bool(tcData, "show_label");
                             if (obs_data_has_user_value(tcData, "label_scale"))
                                 cs.testcard.label_scale = (float)obs_data_get_double(tcData, "label_scale");
+                            if (obs_data_has_user_value(tcData, "gradient_sweep"))
+                                cs.testcard.gradient_sweep = obs_data_get_bool(tcData, "gradient_sweep");
+                            if (obs_data_has_user_value(tcData, "gradient_per_frame"))
+                                cs.testcard.gradient_per_frame = obs_data_get_bool(tcData, "gradient_per_frame");
 
                             if (cs.testcard.cabinet_size < 8) cs.testcard.cabinet_size = 64;
                             if (cs.testcard.brightness < 10) cs.testcard.brightness = 10;

@@ -11,11 +11,13 @@
 #include <QString>
 #include <QStringList>
 #include <QColor>
+#include <QPointF>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
 #include <mutex>
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 
@@ -889,6 +891,83 @@ technique Draw
         }
     }
 
+    // --- Motion test: white gradient band melintas diagonal (untuk uji tearing/latency) ---
+    static double TestCardNowSeconds() {
+        using clk = std::chrono::steady_clock;
+        static const auto start = clk::now();
+        return std::chrono::duration<double>(clk::now() - start).count();
+    }
+
+    // Clip poligon konveks oleh setengah-bidang a*x + b*y (>= atau <=) c.
+    static std::vector<QPointF> ClipHalfPlane(const std::vector<QPointF>& poly,
+                                              float a, float b, float c, bool keepGreater) {
+        std::vector<QPointF> out;
+        const size_t n = poly.size();
+        if (n == 0) return out;
+        for (size_t i = 0; i < n; ++i) {
+            const QPointF& P = poly[i];
+            const QPointF& Q = poly[(i + 1) % n];
+            float pv = a * (float)P.x() + b * (float)P.y() - c;
+            float qv = a * (float)Q.x() + b * (float)Q.y() - c;
+            bool pin = keepGreater ? (pv >= 0.0f) : (pv <= 0.0f);
+            bool qin = keepGreater ? (qv >= 0.0f) : (qv <= 0.0f);
+            if (pin) out.push_back(P);
+            if (pin != qin) {
+                float t = pv / (pv - qv);
+                out.push_back(QPointF(P.x() + t * (Q.x() - P.x()),
+                                      P.y() + t * (Q.y() - P.y())));
+            }
+        }
+        return out;
+    }
+
+    static void DrawPolygonAlpha(const std::vector<QPointF>& poly, float r, float g, float b, float a) {
+        if (poly.size() < 3) return;
+        gs_effect_t* solid = obs_get_base_effect(OBS_EFFECT_SOLID);
+        if (!solid) return;
+        vec4 col; vec4_set(&col, r, g, b, a);
+        gs_effect_set_vec4(gs_effect_get_param_by_name(solid, "color"), &col);
+        while (gs_effect_loop(solid, "Solid")) {
+            gs_render_start(false);
+            for (size_t i = 1; i + 1 < poly.size(); ++i) {
+                gs_vertex2f((float)poly[0].x(), (float)poly[0].y());
+                gs_vertex2f((float)poly[i].x(), (float)poly[i].y());
+                gs_vertex2f((float)poly[i + 1].x(), (float)poly[i + 1].y());
+            }
+            gs_render_stop(GS_TRIS);
+        }
+    }
+
+    // Gambar band gradient putih diagonal (x+y = konstanta) yang melintas rect [0,W]x[0,H].
+    // progress 0..1: 0 = di luar kiri-atas, 1 = di luar kanan-bawah.
+    static void DrawGradientBand(float W, float H, float progress) {
+        const float S = W + H;
+        const float bandHalf = S * 0.045f;           // tebal band (tipis)
+        const float center = -bandHalf + progress * (S + 2.0f * bandHalf);
+
+        const int segments = 24;
+        std::vector<QPointF> rect = {
+            QPointF(0, 0), QPointF(W, 0), QPointF(W, H), QPointF(0, H)
+        };
+
+        gs_blend_state_push();
+        gs_blend_function(GS_BLEND_SRCALPHA, GS_BLEND_INVSRCALPHA);
+        for (int i = 0; i < segments; ++i) {
+            float u0 = (float)i / segments;
+            float u1 = (float)(i + 1) / segments;
+            float c0 = center - bandHalf + u0 * (2.0f * bandHalf);
+            float c1 = center - bandHalf + u1 * (2.0f * bandHalf);
+            float um = (u0 + u1) * 0.5f;
+            float alpha = (1.0f - std::fabs(2.0f * um - 1.0f)) * 0.55f; // profil triangular
+            if (alpha <= 0.001f) continue;
+
+            std::vector<QPointF> poly = ClipHalfPlane(rect, 1.0f, 1.0f, c0, true);
+            poly = ClipHalfPlane(poly, 1.0f, 1.0f, c1, false);
+            DrawPolygonAlpha(poly, 1.0f, 1.0f, 1.0f, alpha);
+        }
+        gs_blend_state_pop();
+    }
+
     // Render TestCard per-Frame (dipanggil dari loop input dan preview).
     // Menggambar pola + label ke dalam rect INPUT tiap Frame, sehingga otomatis
     // terlihat di Canvas Input, lalu di-warp di Canvas Output/projector.
@@ -902,6 +981,18 @@ technique Draw
 
         const int cab = std::max(8, src.testcard.cabinet_size);
         const float bf = std::clamp(src.testcard.brightness / 100.0f, 0.1f, 0.9f);
+
+        // Motion test timing: 5 detik sapuan + 2 detik jeda.
+        bool sweepActive = false;
+        float sweepProgress = 0.0f;
+        if (src.testcard.gradient_sweep) {
+            const double kSweep = 5.0, kDelay = 2.0;
+            double t = std::fmod(TestCardNowSeconds(), kSweep + kDelay);
+            if (t < kSweep) {
+                sweepActive = true;
+                sweepProgress = (float)(t / kSweep);
+            }
+        }
 
         for (auto* fr : frames) {
             if (!fr || !fr->visible) continue;
@@ -943,10 +1034,15 @@ technique Draw
             }
 
             if (src.testcard.draw_circle) {
-                DrawCircleOutline(W * 0.5f, H * 0.5f, std::min(W, H) * 0.25f, 1.0f, 1.0f, 1.0f);
+                DrawCircleOutline(W * 0.5f, H * 0.5f, std::min(W, H) * 0.5f, 1.0f, 1.0f, 1.0f);
             }
 
             gs_blend_state_pop();
+
+            // Motion test band (per Frame)
+            if (sweepActive && src.testcard.gradient_per_frame) {
+                DrawGradientBand(W, H, sweepProgress);
+            }
 
             // Label info (NAMA / SIZE / X Y) - ikut ter-warp bersama Frame.
             if (src.testcard.show_label) {
@@ -983,6 +1079,11 @@ technique Draw
             }
 
             gs_matrix_pop();
+        }
+
+        // Motion test band (whole canvas), di atas pola.
+        if (sweepActive && !src.testcard.gradient_per_frame) {
+            DrawGradientBand((float)canvas.width, (float)canvas.height, sweepProgress);
         }
     }
     void RenderInputSourceLayer(const CanvasSource& src, const std::string& ownerCanvasId,
@@ -1181,20 +1282,17 @@ technique Draw
 
                 // Render Lower Zone (Input Sources).
                 // The Sources list shows index 0 at the top, so draw the last entry
-                // first and index 0 last. TestCard is deferred and drawn last so the
-                // test pattern sits on top of the other inputs (like a generator).
+                // first and index 0 last. TestCard follows the same stack order, so a
+                // source placed above it still covers the test pattern.
                 auto inputSources = canvas.GetInputSources();
-                const CanvasSource* testCard = nullptr;
                 for (int _si = static_cast<int>(inputSources.size()) - 1; _si >= 0; --_si) {
                     auto* src = inputSources[_si];
                     if (!src) continue;
-                    if (IsTestCardType(src->type)) {
-                        testCard = src;
-                        continue;
-                    }
-                    RenderInputSourceLayer(*src, canvas.id);
+                    if (IsTestCardType(src->type))
+                        RenderTestCard(*src, canvas.id);
+                    else
+                        RenderInputSourceLayer(*src, canvas.id);
                 }
-                if (testCard) RenderTestCard(*testCard, canvas.id);
 
                 gs_blend_state_pop();
                 gs_texrender_end(texrender);
@@ -1576,19 +1674,15 @@ void CanvasSourceObs::RenderCanvasInputPreview(const std::string& canvasId, cons
     gs_reset_blend_state();
 
     auto inputSources = canvas.GetInputSources();
-    // Same order as the final composite: index 0 (top of the Sources list) drawn
-    // last. TestCard is deferred and drawn last so it sits on top of the inputs.
-    const CanvasSource* testCard = nullptr;
+    // Same order as the final composite (index 0 = top of the Sources list, drawn last).
     for (int i = static_cast<int>(inputSources.size()) - 1; i >= 0; --i) {
         auto* src = inputSources[i];
         if (!src) continue;
-        if (IsTestCardType(src->type)) {
-            testCard = src;
-            continue;
-        }
-        RenderInputSourceLayer(*src, canvas.id, clipRect);
+        if (IsTestCardType(src->type))
+            RenderTestCard(*src, canvas.id);
+        else
+            RenderInputSourceLayer(*src, canvas.id, clipRect);
     }
-    if (testCard) RenderTestCard(*testCard, canvas.id);
 
     gs_blend_state_pop();
 }

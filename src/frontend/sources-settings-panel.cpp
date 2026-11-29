@@ -272,7 +272,7 @@ void SourcesSettingsPanel::SetupOutputPage() {
     btnOutFlipH_->setCheckable(true);
     btnOutFlipH_->setFixedHeight(24);
     btnOutFlipH_->setCursor(Qt::PointingHandCursor);
-    btnOutFlipH_->setToolTip("Flip konten frame secara horizontal (kiri-kanan)");
+    btnOutFlipH_->setToolTip("Flip frame content horizontally (left-right)");
     connect(btnOutFlipH_, &QPushButton::toggled, this, &SourcesSettingsPanel::OnOutputFlipChanged);
     flipOutLayout->addWidget(btnOutFlipH_);
 
@@ -280,7 +280,7 @@ void SourcesSettingsPanel::SetupOutputPage() {
     btnOutFlipV_->setCheckable(true);
     btnOutFlipV_->setFixedHeight(24);
     btnOutFlipV_->setCursor(Qt::PointingHandCursor);
-    btnOutFlipV_->setToolTip("Flip konten frame secara vertikal (atas-bawah)");
+    btnOutFlipV_->setToolTip("Flip frame content vertically (top-bottom)");
     connect(btnOutFlipV_, &QPushButton::toggled, this, &SourcesSettingsPanel::OnOutputFlipChanged);
     flipOutLayout->addWidget(btnOutFlipV_);
 
@@ -338,18 +338,18 @@ void SourcesSettingsPanel::SetupTestCardPage() {
     grid->setColumnStretch(1, 1);
     int row = 0;
 
-    // --- Warna ---
-    auto* colorGroup = new QGroupBox("Warna", testcardPage_);
+    // --- Color ---
+    auto* colorGroup = new QGroupBox("Color", testcardPage_);
     auto* colorLayout = new QVBoxLayout(colorGroup);
     colorLayout->setSpacing(4);
 
-    btnTcAutoColor_ = new QPushButton("Auto Color (acak)", colorGroup);
+    btnTcAutoColor_ = new QPushButton("Auto Color (random)", colorGroup);
     btnTcAutoColor_->setFixedHeight(26);
     btnTcAutoColor_->setCursor(Qt::PointingHandCursor);
-    btnTcAutoColor_->setToolTip("Klik untuk memberi warna acak baru ke setiap Frame");
+    btnTcAutoColor_->setToolTip("Click to assign a new random color to every Frame");
     colorLayout->addWidget(btnTcAutoColor_);
 
-    auto* colorLabel2 = new QLabel("2nd Color (kecerahan):", colorGroup);
+    auto* colorLabel2 = new QLabel("2nd Color (brightness):", colorGroup);
     sliderTcBrightness_ = new QSlider(Qt::Horizontal, colorGroup);
     sliderTcBrightness_->setRange(10, 90);
     sliderTcBrightness_->setValue(50);
@@ -358,8 +358,8 @@ void SourcesSettingsPanel::SetupTestCardPage() {
 
     grid->addWidget(colorGroup, row++, 0, 1, 2);
 
-    // --- Pola Uji ---
-    auto* patternGroup = new QGroupBox("Pola Uji", testcardPage_);
+    // --- Test Pattern ---
+    auto* patternGroup = new QGroupBox("Test Pattern", testcardPage_);
     auto* patternLayout = new QVBoxLayout(patternGroup);
     patternLayout->setSpacing(4);
 
@@ -367,14 +367,14 @@ void SourcesSettingsPanel::SetupTestCardPage() {
     chkTcChecker_->setChecked(true);
     chkTcCrosshair_ = new QCheckBox("Crosshair (diagonal)", patternGroup);
     chkTcCrosshair_->setChecked(true);
-    chkTcCircle_ = new QCheckBox("Lingkaran Tengah", patternGroup);
+    chkTcCircle_ = new QCheckBox("Center Circle", patternGroup);
     chkTcCircle_->setChecked(true);
     patternLayout->addWidget(chkTcChecker_);
     patternLayout->addWidget(chkTcCrosshair_);
     patternLayout->addWidget(chkTcCircle_);
 
     auto* cabRow = new QHBoxLayout();
-    cabRow->addWidget(new QLabel("Ukuran kotak (px):", patternGroup));
+    cabRow->addWidget(new QLabel("Square size (px):", patternGroup));
     spinTcCabinet_ = new QSpinBox(patternGroup);
     spinTcCabinet_->setRange(8, 1024);
     spinTcCabinet_->setValue(64);
@@ -389,11 +389,11 @@ void SourcesSettingsPanel::SetupTestCardPage() {
     auto* labelLayout = new QVBoxLayout(labelGroup);
     labelLayout->setSpacing(4);
 
-    chkTcShowLabel_ = new QCheckBox("Tampilkan label (nama, SIZE, X Y)", labelGroup);
+    chkTcShowLabel_ = new QCheckBox("Show label (name, SIZE, X Y)", labelGroup);
     chkTcShowLabel_->setChecked(true);
     labelLayout->addWidget(chkTcShowLabel_);
 
-    auto* labelScaleLbl = new QLabel("Skala Label:", labelGroup);
+    auto* labelScaleLbl = new QLabel("Label scale:", labelGroup);
     sliderTcLabelScale_ = new QSlider(Qt::Horizontal, labelGroup);
     sliderTcLabelScale_->setRange(50, 300); // 0.5x ~ 3.0x (x100)
     sliderTcLabelScale_->setValue(100);
@@ -401,6 +401,21 @@ void SourcesSettingsPanel::SetupTestCardPage() {
     labelLayout->addWidget(sliderTcLabelScale_);
 
     grid->addWidget(labelGroup, row++, 0, 1, 2);
+
+    // --- Motion Test ---
+    auto* motionGroup = new QGroupBox("Motion Test", testcardPage_);
+    auto* motionLayout = new QVBoxLayout(motionGroup);
+    motionLayout->setSpacing(4);
+
+    chkTcGradient_ = new QCheckBox("Gradient sweep (white band)", motionGroup);
+    motionLayout->addWidget(chkTcGradient_);
+
+    cbTcGradientScope_ = new QComboBox(motionGroup);
+    cbTcGradientScope_->addItem("Whole canvas");
+    cbTcGradientScope_->addItem("Per frame");
+    motionLayout->addWidget(cbTcGradientScope_);
+
+    grid->addWidget(motionGroup, row++, 0, 1, 2);
     grid->setRowStretch(row, 1);
 
     stackWidget_->addWidget(testcardPage_);
@@ -420,6 +435,8 @@ void SourcesSettingsPanel::SetupTestCardPage() {
     connect(chkTcCircle_, &QCheckBox::toggled, this, &SourcesSettingsPanel::OnTestCardChanged);
     connect(chkTcShowLabel_, &QCheckBox::toggled, this, &SourcesSettingsPanel::OnTestCardChanged);
     connect(sliderTcLabelScale_, &QSlider::valueChanged, this, &SourcesSettingsPanel::OnTestCardChanged);
+    connect(chkTcGradient_, &QCheckBox::toggled, this, &SourcesSettingsPanel::OnTestCardChanged);
+    connect(cbTcGradientScope_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &SourcesSettingsPanel::OnTestCardChanged);
 }
 
 void SourcesSettingsPanel::OnTestCardChanged() {
@@ -436,6 +453,8 @@ void SourcesSettingsPanel::OnTestCardChanged() {
     tc.draw_circle    = chkTcCircle_->isChecked();
     tc.show_label     = chkTcShowLabel_->isChecked();
     tc.label_scale    = sliderTcLabelScale_->value() / 100.0f;
+    tc.gradient_sweep     = chkTcGradient_->isChecked();
+    tc.gradient_per_frame = (cbTcGradientScope_->currentIndex() == 1);
     auto* canvas = DisplayModel::Instance().GetActiveCanvas();
     if (canvas) DisplayModel::Instance().UpdateTestCardSettings(canvas->id, src->id, tc);
 }
@@ -507,6 +526,8 @@ void SourcesSettingsPanel::RefreshPanel() {
         chkTcCircle_->setChecked(src->testcard.draw_circle);
         chkTcShowLabel_->setChecked(src->testcard.show_label);
         sliderTcLabelScale_->setValue((int)(src->testcard.label_scale * 100));
+        chkTcGradient_->setChecked(src->testcard.gradient_sweep);
+        cbTcGradientScope_->setCurrentIndex(src->testcard.gradient_per_frame ? 1 : 0);
     }
 
     // Populate Output Values

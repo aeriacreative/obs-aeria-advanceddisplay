@@ -336,7 +336,7 @@ void SourcesListWidget::PopulateAddMenu(QMenu* menu) {
         DisplayModel::Instance().AddSource(cid, SourceType::TestCard, "TestCard");
     });
     tcAction->setEnabled(!hasTestCard);
-    tcAction->setToolTip(hasTestCard ? "Hanya satu TestCard per Virtual Canvas" : "Tambah Test Pattern");
+    tcAction->setToolTip(hasTestCard ? "Only one TestCard per Virtual Canvas" : "Add Test Pattern");
 
     // 2. Program Out
     menu->addAction("Program Out", [this, cid = canvas->id]() {
