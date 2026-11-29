@@ -70,17 +70,17 @@ struct InputTransform {
 
 
 struct TestCardSettings {
-    // Warna utama (0 = auto dari palette berdasar index source)
-    bool auto_color = true;
-    uint32_t color1 = 0xFF00CC44; // primary (ARGB)
-    uint32_t color2 = 0xFF007722; // secondary / checker
-    // Ukuran kabinet LED (ukuran satu kotak checker) dalam pixel canvas
-    int cabinet_w = 128;
-    int cabinet_h = 128;
-    bool cabinet_custom = false; // false = square (cabinet_w used for both)
-    // Label info di tengah frame
+    // Test pattern generator yang dirender per-Frame (tidak punya ukuran sendiri).
+    // Warna tiap Frame diturunkan deterministik dari (seed, id Frame); ganti seed =
+    // semua Frame mendapat warna acak baru.
+    uint32_t seed = 0x5EED5EED;
+    int brightness = 50;      // kecerahan warna sekunder, persen (10..90)
+    int cabinet_size = 64;    // ukuran satu kotak checker dalam px canvas (makin kecil = makin banyak kotak)
+    bool draw_checker = true;
+    bool draw_crosshair = true;
+    bool draw_circle = true;
     bool show_label = true;
-    float label_scale = 1.0f; // 0.5 ~ 2.0
+    float label_scale = 1.0f; // 0.5 .. 2.0
 };
 
 struct OutputTransform {

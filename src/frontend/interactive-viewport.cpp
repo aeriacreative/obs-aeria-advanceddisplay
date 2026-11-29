@@ -1042,7 +1042,8 @@ void InteractiveViewport::RenderOnGraphicsThread(uint32_t cx, uint32_t cy) {
         }
 
         for (auto* src : inputs) {
-            if (src && src->visible && isSelectedId(src->id)) {
+            // TestCard tidak punya ukuran sendiri, jadi tanpa selection box.
+            if (src && src->visible && !IsTestCardType(src->type) && isSelectedId(src->id)) {
                 selectedInputs.push_back(src);
             }
         }
@@ -1086,24 +1087,8 @@ void InteractiveViewport::RenderOnGraphicsThread(uint32_t cx, uint32_t cy) {
             }
         }
 
-        // TestCard label overlay: tampilkan nama, ukuran, posisi XY di tengah setiap TestCard
-        for (auto* src : inputs) {
-            if (!src || !src->visible || !IsTestCardType(src->type)) continue;
-            if (!src->testcard.show_label) continue;
-            float tcW = src->input.width;
-            float tcH = src->input.height;
-            QPointF tcCenter(src->input.x + tcW * 0.5f, src->input.y + tcH * 0.5f);
-            QString labelLine1 = QString::fromStdString(src->name);
-            QString labelLine2 = QString("SIZE: %1x%2").arg((int)tcW).arg((int)tcH);
-            QString labelLine3 = QString("X:%1 Y:%2").arg((int)src->input.x).arg((int)src->input.y);
-            QString labelFull  = labelLine1 + "\n" + labelLine2 + "\n" + labelLine3;
-            float scale = src->testcard.label_scale > 0.1f ? src->testcard.label_scale : 1.0f;
-            int lw = static_cast<int>(180 * scale);
-            int lh = static_cast<int>(52  * scale);
-            std::string tcKey = "tc_" + src->id + "_" + labelFull.toStdString();
-            drawSpriteLabel(tcKey, labelFull, tcCenter, lw, lh,
-                            QColor(0, 0, 0, 200), QColor(255, 255, 255, 180), QColor(255, 255, 255), false);
-        }
+        // TestCard: label & pola kini dirender langsung ke komposit (RenderTestCard),
+        // jadi tidak ada overlay label tambahan di viewport.
     } else {
         // Canvas Output overlays
         std::vector<const CanvasSource*> selectedOutFrames;

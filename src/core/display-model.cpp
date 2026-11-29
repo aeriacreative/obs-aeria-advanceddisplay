@@ -506,6 +506,16 @@ bool DisplayModel::IsSourceSelected(const std::string& sourceId) const {
 std::string DisplayModel::AddSource(const std::string& canvasId, SourceType type, const std::string& name, const std::string& targetName) {
     if (!GetCanvasById(canvasId)) return "";
 
+    // TestCard adalah generator pola uji; hanya boleh satu per Virtual Canvas.
+    if (type == SourceType::TestCard) {
+        auto* existing = GetCanvasById(canvasId);
+        if (existing) {
+            for (const auto& s : existing->sources) {
+                if (IsTestCardType(s.type)) return "";
+            }
+        }
+    }
+
     PushUndoState("Add Source");
     std::string newId;
     {

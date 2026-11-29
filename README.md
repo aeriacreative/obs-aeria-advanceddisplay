@@ -48,6 +48,30 @@ Fokus: membereskan temuan T3–T9.
 
 ---
 
+## Perubahan v0.3.1 — TestCard (Test Pattern Generator)
+
+Fokus: merombak Canvas Source **TestCard** agar berfungsi seperti *Test Pattern by Ventu* (Resolume): satu generator yang otomatis menampilkan pola uji **per Frame**.
+
+### Konsep baru
+- TestCard **tidak punya ukuran sendiri** (tidak bisa digeser). Fungsinya generator.
+- Saat TestCard ada & terlihat, untuk **setiap Frame** digambar checker + crosshair + lingkaran + **label** (`NAMA`, `SIZE: WxH`, `X:.. Y:..`) mengisi rect **input** Frame itu.
+- Karena digambar di zona input, pola otomatis muncul di **Canvas Input**, lalu **ter-warp** di **Canvas Output/projector** (label ikut transformasi).
+- Warna tiap Frame **berbeda** dan deterministik dari (seed, id Frame); menekan tombol **Auto Color** memberi warna acak baru ke semua Frame.
+- **Maksimal satu TestCard per Virtual Canvas** (menu dinonaktifkan bila sudah ada). Lock = tidak terjadi apa-apa; Hide = hilang seperti sumber lain.
+- TestCard digambar **paling atas** di zona input (mendominasi area Frame).
+
+### Perbaikan bug
+- **Canvas Input blank** — `RenderCanvasInputPreview` sekarang juga merender TestCard (sebelumnya `RenderInputSourceLayer` melewati tipe TestCard).
+
+### Properti (halaman TestCard)
+- **Auto Color** — tombol: sekali klik → warna acak baru untuk semua Frame.
+- **2nd Color (kecerahan)** — slider 10–90.
+- **Pola Uji** — checkbox Checker / Crosshair / Lingkaran Tengah + ukuran kotak checker (px canvas; default 64 → kotak lebih banyak).
+- **Label Info** — checkbox tampilkan label + slider skala.
+- Skema lama (`auto_color`, `color1/color2`, `cabinet_w/h`) dibuang; config lama tetap dibaca (kompatibel lewat `cabinet_w` → `cabinet_size`).
+
+---
+
 ## Perubahan v0.2.9
 
 - `DisplayModel::LoadFromConfig` tidak lagi mengakses `canvases[0]` saat config/import tidak memiliki canvas.
@@ -78,7 +102,7 @@ Tipe sumber yang terdaftar di `SourceType`:
 | `2` | `Scene` | Bawah | Scene OBS berdasarkan nama |
 | `3` | `Canvas` | Bawah | Virtual Canvas lain berdasarkan ID/nama target |
 | `4` | `ObsSource` | Bawah | Source OBS berdasarkan nama |
-| `5` | `TestCard` | Bawah | Pola checker prosedural |
+| `5` | `TestCard` | Bawah | Test pattern generator per-Frame (v0.3.1) |
 
 Menu **+** pada *Canvas Sources* menyediakan Frame, TestCard, Program Out, submenu Scene, dan submenu Source. Source internal `aeria_advanceddisplay_canvas_source` sengaja disembunyikan dari submenu Source untuk mengurangi risiko recursive loop.
 
@@ -386,6 +410,7 @@ Pengaman recursive render:
 ## Keterbatasan yang sudah teridentifikasi
 
 - Stop projector hanya menutup jendela projector yang dibuka/dilacak plugin; projector yang dibuka manual langsung dari OBS tidak diklaim.
+- TestCard berfungsi sebagai generator per-Frame (v0.3.1): menggambar pola di rect input tiap Frame; frame yang rect input-nya overlap akan saling menimpa pola.
 - Config tanpa canvas aman: `active_canvas_id` dikosongkan dan tidak ada akses `canvases[0]`.
 - Urutan z input konsisten antara komposit final dan preview Canvas Input (sumber paling atas pada daftar tampil paling atas).
 - `window_projector_open` disimpan saat dibuka/ditutup dan di-restore saat startup melalui `RestoreWindowProjectors`.

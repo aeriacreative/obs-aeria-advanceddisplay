@@ -327,10 +327,16 @@ void SourcesListWidget::PopulateAddMenu(QMenu* menu) {
 
     menu->addSeparator();
 
-    // 1b. TestCard
-    menu->addAction("TestCard", [this, cid = canvas->id]() {
+    // 1b. TestCard (hanya satu per canvas)
+    bool hasTestCard = false;
+    for (const auto& s : canvas->sources) {
+        if (IsTestCardType(s.type)) { hasTestCard = true; break; }
+    }
+    QAction* tcAction = menu->addAction("TestCard", [this, cid = canvas->id]() {
         DisplayModel::Instance().AddSource(cid, SourceType::TestCard, "TestCard");
     });
+    tcAction->setEnabled(!hasTestCard);
+    tcAction->setToolTip(hasTestCard ? "Hanya satu TestCard per Virtual Canvas" : "Tambah Test Pattern");
 
     // 2. Program Out
     menu->addAction("Program Out", [this, cid = canvas->id]() {

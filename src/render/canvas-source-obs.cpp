@@ -4,6 +4,13 @@
 #include <graphics/vec4.h>
 #include <graphics/matrix4.h>
 #include <obs-frontend-api.h>
+#include <QImage>
+#include <QPainter>
+#include <QFont>
+#include <QFontMetrics>
+#include <QString>
+#include <QStringList>
+#include <QColor>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -737,66 +744,103 @@ technique Draw
     }
 
     // =========================================================
-    // TestCard Helpers
+    // TestCard (Test Pattern Generator) - dirender per-Frame
     // =========================================================
 
-    // Auto-color palette (ARGB) - 12 warna berbeda untuk membedakan frame
+    // Palet 12 warna ARGB (tiap Frame dapat warna berbeda).
     static constexpr uint32_t kTestCardPalette[] = {
-        0xFF00CC44, // hijau
-        0xFFCC0088, // magenta
-        0xFF0088CC, // cyan
-        0xFFCC6600, // orange
-        0xFFCC0000, // merah
-        0xFF44CC00, // lime
-        0xFF0000CC, // biru
-        0xFFCCCC00, // kuning
-        0xFF8800CC, // ungu
-        0xFF00CCCC, // teal
-        0xFFCC4400, // coklat
-        0xFF00CC88, // mint
+        0xFFE53935, // merah
+        0xFF8E24AA, // ungu
+        0xFF1E88E5, // biru
+        0xFF43A047, // hijau
+        0xFFFB8C00, // oranye
+        0xFF00ACC1, // cyan
+        0xFFFDD835, // kuning
+        0xFF6D4C41, // coklat
+        0xFFD81B60, // pink
+        0xFF3949AB, // indigo
+        0xFF7CB342, // hijau muda
+        0xFF00897B, // teal
     };
     static constexpr int kTestCardPaletteSize = 12;
 
-    // Hitung warna secondary (lebih gelap 50%)
-    static uint32_t TestCardDarken(uint32_t argb) {
+    static uint32_t ScaleArgb(uint32_t argb, float f) {
         uint8_t a = (argb >> 24) & 0xFF;
-        uint8_t r = ((argb >> 16) & 0xFF) / 2;
-        uint8_t g = ((argb >> 8)  & 0xFF) / 2;
-        uint8_t b = ((argb)       & 0xFF) / 2;
+        uint8_t r = (uint8_t)std::clamp((int)(((argb >> 16) & 0xFF) * f), 0, 255);
+        uint8_t g = (uint8_t)std::clamp((int)(((argb >> 8)  & 0xFF) * f), 0, 255);
+        uint8_t b = (uint8_t)std::clamp((int)(( argb        & 0xFF) * f), 0, 255);
         return ((uint32_t)a << 24) | ((uint32_t)r << 16) | ((uint32_t)g << 8) | b;
     }
 
-    // Hitung index TestCard source di canvas (untuk auto-color)
-    static int GetTestCardIndex(const std::string& canvasId, const std::string& sourceId) {
-        VirtualCanvas cv;
-        if (!DisplayModel::Instance().GetCanvasSnapshot(canvasId, cv)) return 0;
-        int idx = 0;
-        for (const auto& s : cv.sources) {
-            if (IsTestCardType(s.type)) {
-                if (s.id == sourceId) return idx;
-                ++idx;
-            }
-        }
-        return 0;
+    // Warna tiap Frame: deterministik dari (seed, id Frame) sehingga stabil
+    // walaupun Frame dipindah/diurutkan; ganti seed = warna berubah acak.
+    static uint32_t TestCardFrameColor(uint32_t seed, const std::string& frameId) {
+        std::hash<std::string> hasher;
+        uint32_t h = (uint32_t)hasher(frameId) * 2654435761u ^ (seed * 40503u);
+        h ^= h >> 15;
+        h *= 2246822519u;
+        h ^= h >> 13;
+        return kTestCardPalette[h % kTestCardPaletteSize];
     }
 
-    // Ambil warna1 & warna2 untuk TestCard source ini
-    static void ResolveTestCardColors(const CanvasSource& src, const std::string& canvasId,
-                                      float& r1, float& g1, float& b1,
-                                      float& r2, float& g2, float& b2) {
-        uint32_t c1 = src.testcard.color1;
-        uint32_t c2 = src.testcard.color2;
-        if (src.testcard.auto_color) {
-            int idx = GetTestCardIndex(canvasId, src.id);
-            c1 = kTestCardPalette[idx % kTestCardPaletteSize];
-            c2 = TestCardDarken(c1);
+    // --- Label teks -> tekstur (agar label ikut ter-render ke output/projector) ---
+    struct TcLabelTex { gs_texture_t* tex = nullptr; uint32_t w = 0; uint32_t h = 0; };
+    static std::unordered_map<std::string, TcLabelTex> s_tcLabelTex;
+
+    static void DestroyTcLabelTextures() {
+        for (auto& kv : s_tcLabelTex) {
+            if (kv.second.tex) gs_texture_destroy(kv.second.tex);
         }
-        r1 = ((c1 >> 16) & 0xFF) / 255.0f;
-        g1 = ((c1 >>  8) & 0xFF) / 255.0f;
-        b1 = ( c1        & 0xFF) / 255.0f;
-        r2 = ((c2 >> 16) & 0xFF) / 255.0f;
-        g2 = ((c2 >>  8) & 0xFF) / 255.0f;
-        b2 = ( c2        & 0xFF) / 255.0f;
+        s_tcLabelTex.clear();
+    }
+
+    static TcLabelTex* GetTcLabelTexture(const std::string& key, const QString& text, float scale) {
+        auto it = s_tcLabelTex.find(key);
+        if (it != s_tcLabelTex.end()) return &it->second;
+
+        if (scale < 0.2f) scale = 0.2f;
+        if (scale > 4.0f) scale = 4.0f;
+
+        QFont font;
+        font.setBold(true);
+        font.setPixelSize(std::max(8, (int)std::round(22.0f * scale)));
+        QFontMetrics fm(font);
+
+        QStringList lines = text.split('\n');
+        int textW = 10, textH = 0;
+        int lineH = fm.height();
+        for (const QString& ln : lines) {
+            textW = std::max(textW, fm.horizontalAdvance(ln));
+            textH += lineH;
+        }
+        int padX = (int)std::round(14.0f * scale);
+        int padY = (int)std::round(10.0f * scale);
+        uint32_t logW = (uint32_t)std::max(8, textW + padX * 2);
+        uint32_t logH = (uint32_t)std::max(8, textH + padY * 2);
+
+        QImage img((int)logW, (int)logH, QImage::Format_RGBA8888);
+        img.fill(Qt::transparent);
+        {
+            QPainter p(&img);
+            p.setRenderHint(QPainter::Antialiasing, true);
+            p.setRenderHint(QPainter::TextAntialiasing, true);
+            QRectF r(0.5, 0.5, logW - 1.0, logH - 1.0);
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor(0, 0, 0, 235));
+            p.drawRoundedRect(r, 5.0 * scale, 5.0 * scale);
+            p.setPen(Qt::white);
+            p.setFont(font);
+            p.drawText(QRectF(0, 0, logW, logH), Qt::AlignCenter, text);
+            p.end();
+        }
+
+        const uint8_t* data = img.constBits();
+        TcLabelTex entry;
+        entry.tex = gs_texture_create(logW, logH, GS_RGBA, 1, &data, 0);
+        entry.w = logW;
+        entry.h = logH;
+        s_tcLabelTex[key] = entry;
+        return &s_tcLabelTex[key];
     }
 
     // Gambar filled quad solid
@@ -845,52 +889,101 @@ technique Draw
         }
     }
 
-    // Render TestCard (dipanggil dari RenderAllSourceLayers)
+    // Render TestCard per-Frame (dipanggil dari loop input dan preview).
+    // Menggambar pola + label ke dalam rect INPUT tiap Frame, sehingga otomatis
+    // terlihat di Canvas Input, lalu di-warp di Canvas Output/projector.
     void RenderTestCard(const CanvasSource& src, const std::string& canvasId) {
-        float W = src.input.width;
-        float H = src.input.height;
-        if (W < 1.0f || H < 1.0f) return;
+        if (!src.visible) return;
 
-        float r1, g1, b1, r2, g2, b2;
-        ResolveTestCardColors(src, canvasId, r1, g1, b1, r2, g2, b2);
+        VirtualCanvas canvas;
+        if (!DisplayModel::Instance().GetCanvasSnapshot(canvasId, canvas)) return;
+        auto frames = canvas.GetFrames();
+        if (frames.empty()) return;
 
-        int cabW = (src.testcard.cabinet_w > 0) ? src.testcard.cabinet_w : 128;
-        int cabH = src.testcard.cabinet_custom
-                   ? ((src.testcard.cabinet_h > 0) ? src.testcard.cabinet_h : 128)
-                   : cabW;
+        const int cab = std::max(8, src.testcard.cabinet_size);
+        const float bf = std::clamp(src.testcard.brightness / 100.0f, 0.1f, 0.9f);
 
-        gs_matrix_push();
-        gs_matrix_translate3f(src.input.x, src.input.y, 0.0f);
-        gs_blend_state_push();
-        gs_reset_blend_state();
+        for (auto* fr : frames) {
+            if (!fr || !fr->visible) continue;
+            const float X = fr->input.x;
+            const float Y = fr->input.y;
+            const float W = fr->input.width;
+            const float H = fr->input.height;
+            if (W < 1.0f || H < 1.0f) continue;
 
-        // 1. Checker pattern
-        int cols = (int)std::ceil(W / cabW);
-        int rows = (int)std::ceil(H / cabH);
-        for (int row = 0; row < rows; ++row) {
-            for (int col = 0; col < cols; ++col) {
-                float x0 = col * (float)cabW;
-                float y0 = row * (float)cabH;
-                float x1 = std::min(x0 + (float)cabW, W);
-                float y1 = std::min(y0 + (float)cabH, H);
-                bool even = ((row + col) % 2 == 0);
-                if (even) DrawSolidQuad(x0, y0, x1, y1, r1, g1, b1);
-                else      DrawSolidQuad(x0, y0, x1, y1, r2, g2, b2);
+            uint32_t c1 = TestCardFrameColor(src.testcard.seed, fr->id);
+            uint32_t c2 = ScaleArgb(c1, bf);
+            float r1 = ((c1 >> 16) & 0xFF) / 255.0f, g1 = ((c1 >> 8) & 0xFF) / 255.0f, b1 = (c1 & 0xFF) / 255.0f;
+            float r2 = ((c2 >> 16) & 0xFF) / 255.0f, g2 = ((c2 >> 8) & 0xFF) / 255.0f, b2 = (c2 & 0xFF) / 255.0f;
+
+            gs_matrix_push();
+            gs_matrix_translate3f(X, Y, 0.0f);
+            gs_blend_state_push();
+            gs_reset_blend_state();
+
+            if (src.testcard.draw_checker) {
+                int cols = (int)std::ceil(W / (float)cab);
+                int rows = (int)std::ceil(H / (float)cab);
+                for (int row = 0; row < rows; ++row) {
+                    for (int col = 0; col < cols; ++col) {
+                        float x0 = col * (float)cab;
+                        float y0 = row * (float)cab;
+                        float x1 = std::min(x0 + (float)cab, W);
+                        float y1 = std::min(y0 + (float)cab, H);
+                        bool even = ((row + col) % 2 == 0);
+                        if (even) DrawSolidQuad(x0, y0, x1, y1, r1, g1, b1);
+                        else      DrawSolidQuad(x0, y0, x1, y1, r2, g2, b2);
+                    }
+                }
             }
+
+            if (src.testcard.draw_crosshair) {
+                DrawSolidLine(0.0f, 0.0f, W, H, 1.0f, 1.0f, 1.0f);
+                DrawSolidLine(W, 0.0f, 0.0f, H, 1.0f, 1.0f, 1.0f);
+            }
+
+            if (src.testcard.draw_circle) {
+                DrawCircleOutline(W * 0.5f, H * 0.5f, std::min(W, H) * 0.25f, 1.0f, 1.0f, 1.0f);
+            }
+
+            gs_blend_state_pop();
+
+            // Label info (NAMA / SIZE / X Y) - ikut ter-warp bersama Frame.
+            if (src.testcard.show_label) {
+                QString text = QString("%1\nSIZE: %2x%3\nX:%4 Y:%5")
+                                   .arg(QString::fromStdString(fr->name))
+                                   .arg((int)std::round(W))
+                                   .arg((int)std::round(H))
+                                   .arg((int)std::round(X))
+                                   .arg((int)std::round(Y));
+                float scale = src.testcard.label_scale;
+                std::string key = "tc|" + text.toStdString() + "|" + std::to_string((int)std::round(scale * 100.0f));
+                if (s_tcLabelTex.size() > 128) DestroyTcLabelTextures();
+
+                TcLabelTex* t = GetTcLabelTexture(key, text, scale);
+                gs_effect_t* defFx = obs_get_base_effect(OBS_EFFECT_DEFAULT);
+                if (t && t->tex && defFx) {
+                    float lw = (float)t->w;
+                    float lh = (float)t->h;
+                    float cxL = W * 0.5f - lw * 0.5f;
+                    float cyL = H * 0.5f - lh * 0.5f;
+
+                    gs_blend_state_push();
+                    gs_blend_function(GS_BLEND_SRCALPHA, GS_BLEND_INVSRCALPHA);
+                    gs_matrix_push();
+                    gs_matrix_translate3f(cxL, cyL, 0.0f);
+                    gs_eparam_t* imgParam = gs_effect_get_param_by_name(defFx, "image");
+                    if (imgParam) gs_effect_set_texture(imgParam, t->tex);
+                    while (gs_effect_loop(defFx, "Draw")) {
+                        gs_draw_sprite(t->tex, 0, t->w, t->h);
+                    }
+                    gs_matrix_pop();
+                    gs_blend_state_pop();
+                }
+            }
+
+            gs_matrix_pop();
         }
-
-        // 2. Diagonal crosshair
-        DrawSolidLine(0.0f, 0.0f, W, H, 1.0f, 1.0f, 1.0f);
-        DrawSolidLine(W, 0.0f, 0.0f, H, 1.0f, 1.0f, 1.0f);
-
-        // 3. Circle di tengah
-        float cx = W * 0.5f;
-        float cy = H * 0.5f;
-        float radius = std::min(W, H) * 0.25f;
-        DrawCircleOutline(cx, cy, radius, 1.0f, 1.0f, 1.0f);
-
-        gs_blend_state_pop();
-        gs_matrix_pop();
     }
     void RenderInputSourceLayer(const CanvasSource& src, const std::string& ownerCanvasId,
                                 const gs_rect* restoreScissor = nullptr) {
@@ -1088,17 +1181,20 @@ technique Draw
 
                 // Render Lower Zone (Input Sources).
                 // The Sources list shows index 0 at the top, so draw the last entry
-                // first and index 0 last: the item at the top of the list ends up on
-                // top of the composite, matching Canvas Input/Output/projector.
+                // first and index 0 last. TestCard is deferred and drawn last so the
+                // test pattern sits on top of the other inputs (like a generator).
                 auto inputSources = canvas.GetInputSources();
+                const CanvasSource* testCard = nullptr;
                 for (int _si = static_cast<int>(inputSources.size()) - 1; _si >= 0; --_si) {
                     auto* src = inputSources[_si];
                     if (!src) continue;
-                    if (IsTestCardType(src->type))
-                        RenderTestCard(*src, canvas.id);
-                    else
-                        RenderInputSourceLayer(*src, canvas.id);
+                    if (IsTestCardType(src->type)) {
+                        testCard = src;
+                        continue;
+                    }
+                    RenderInputSourceLayer(*src, canvas.id);
                 }
+                if (testCard) RenderTestCard(*testCard, canvas.id);
 
                 gs_blend_state_pop();
                 gs_texrender_end(texrender);
@@ -1367,6 +1463,7 @@ void CanvasSourceObs::Shutdown() {
     }
 
     obs_enter_graphics();
+    DestroyTcLabelTextures();
     for (int i = 0; i < kMaxRenderDepth; ++i) {
         if (s_cropTexRender[i]) {
             gs_texrender_destroy(s_cropTexRender[i]);
@@ -1480,13 +1577,18 @@ void CanvasSourceObs::RenderCanvasInputPreview(const std::string& canvasId, cons
 
     auto inputSources = canvas.GetInputSources();
     // Same order as the final composite: index 0 (top of the Sources list) drawn
-    // last so it appears on top in the Canvas Input preview too.
+    // last. TestCard is deferred and drawn last so it sits on top of the inputs.
+    const CanvasSource* testCard = nullptr;
     for (int i = static_cast<int>(inputSources.size()) - 1; i >= 0; --i) {
         auto* src = inputSources[i];
-        if (src) {
-            RenderInputSourceLayer(*src, canvas.id, clipRect);
+        if (!src) continue;
+        if (IsTestCardType(src->type)) {
+            testCard = src;
+            continue;
         }
+        RenderInputSourceLayer(*src, canvas.id, clipRect);
     }
+    if (testCard) RenderTestCard(*testCard, canvas.id);
 
     gs_blend_state_pop();
 }

@@ -90,15 +90,14 @@ private:
     QDoubleSpinBox* spinOutRotation_ = nullptr;
 
 
-    // TestCard Input Page Controls
+    // TestCard (Test Pattern Generator) Page Controls
     QWidget* testcardPage_ = nullptr;
-    QCheckBox* chkTcAutoColor_ = nullptr;
-    QPushButton* btnTcColor1_ = nullptr;
-    QSlider* sliderTcColor2_ = nullptr;  // slider kecerahan warna 2
-    QComboBox* cbTcCabinetPreset_ = nullptr;
-    QSpinBox* spinTcCabW_ = nullptr;
-    QSpinBox* spinTcCabH_ = nullptr;
-    QWidget* tcCustomCabWidget_ = nullptr;
+    QPushButton* btnTcAutoColor_ = nullptr;   // klik = warna acak baru
+    QSlider* sliderTcBrightness_ = nullptr;   // kecerahan warna sekunder (10..90)
+    QSpinBox* spinTcCabinet_ = nullptr;       // ukuran kotak checker (px canvas)
+    QCheckBox* chkTcChecker_ = nullptr;
+    QCheckBox* chkTcCrosshair_ = nullptr;
+    QCheckBox* chkTcCircle_ = nullptr;
     QCheckBox* chkTcShowLabel_ = nullptr;
     QSlider* sliderTcLabelScale_ = nullptr;
 

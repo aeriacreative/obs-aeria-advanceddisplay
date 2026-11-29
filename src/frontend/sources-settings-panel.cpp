@@ -10,6 +10,7 @@
 #include <QComboBox>
 #include <QSlider>
 #include <QColorDialog>
+#include <QRandomGenerator>
 #include <QGroupBox>
 #include <QFrame>
 namespace AeriaDisplay {
@@ -342,66 +343,59 @@ void SourcesSettingsPanel::SetupTestCardPage() {
     auto* colorLayout = new QVBoxLayout(colorGroup);
     colorLayout->setSpacing(4);
 
-    chkTcAutoColor_ = new QCheckBox("Auto Color (berdasar urutan frame)", colorGroup);
-    chkTcAutoColor_->setChecked(true);
-    colorLayout->addWidget(chkTcAutoColor_);
+    btnTcAutoColor_ = new QPushButton("Auto Color (acak)", colorGroup);
+    btnTcAutoColor_->setFixedHeight(26);
+    btnTcAutoColor_->setCursor(Qt::PointingHandCursor);
+    btnTcAutoColor_->setToolTip("Klik untuk memberi warna acak baru ke setiap Frame");
+    colorLayout->addWidget(btnTcAutoColor_);
 
     auto* colorLabel2 = new QLabel("2nd Color (kecerahan):", colorGroup);
-    sliderTcColor2_ = new QSlider(Qt::Horizontal, colorGroup);
-    sliderTcColor2_->setRange(10, 90);
-    sliderTcColor2_->setValue(50);
-    sliderTcColor2_->setEnabled(false); // disabled saat auto
+    sliderTcBrightness_ = new QSlider(Qt::Horizontal, colorGroup);
+    sliderTcBrightness_->setRange(10, 90);
+    sliderTcBrightness_->setValue(50);
     colorLayout->addWidget(colorLabel2);
-    colorLayout->addWidget(sliderTcColor2_);
+    colorLayout->addWidget(sliderTcBrightness_);
 
     grid->addWidget(colorGroup, row++, 0, 1, 2);
 
-    // --- Ukuran Kabinet ---
-    auto* cabGroup = new QGroupBox("Ukuran Kabinet LED", testcardPage_);
-    auto* cabLayout = new QVBoxLayout(cabGroup);
-    cabLayout->setSpacing(4);
+    // --- Pola Uji ---
+    auto* patternGroup = new QGroupBox("Pola Uji", testcardPage_);
+    auto* patternLayout = new QVBoxLayout(patternGroup);
+    patternLayout->setSpacing(4);
 
-    cbTcCabinetPreset_ = new QComboBox(cabGroup);
-    cbTcCabinetPreset_->addItem("80 px",  80);
-    cbTcCabinetPreset_->addItem("104 px", 104);
-    cbTcCabinetPreset_->addItem("128 px", 128);
-    cbTcCabinetPreset_->addItem("192 px", 192);
-    cbTcCabinetPreset_->addItem("Custom", -1);
-    cbTcCabinetPreset_->setCurrentIndex(2); // 128px default
-    cabLayout->addWidget(cbTcCabinetPreset_);
+    chkTcChecker_ = new QCheckBox("Checker", patternGroup);
+    chkTcChecker_->setChecked(true);
+    chkTcCrosshair_ = new QCheckBox("Crosshair (diagonal)", patternGroup);
+    chkTcCrosshair_->setChecked(true);
+    chkTcCircle_ = new QCheckBox("Lingkaran Tengah", patternGroup);
+    chkTcCircle_->setChecked(true);
+    patternLayout->addWidget(chkTcChecker_);
+    patternLayout->addWidget(chkTcCrosshair_);
+    patternLayout->addWidget(chkTcCircle_);
 
-    tcCustomCabWidget_ = new QWidget(cabGroup);
-    auto* customCabLayout = new QHBoxLayout(tcCustomCabWidget_);
-    customCabLayout->setContentsMargins(0, 0, 0, 0);
-    customCabLayout->addWidget(new QLabel("W:", tcCustomCabWidget_));
-    spinTcCabW_ = new QSpinBox(tcCustomCabWidget_);
-    spinTcCabW_->setRange(16, 1024);
-    spinTcCabW_->setValue(128);
-    spinTcCabW_->setFixedHeight(24);
-    customCabLayout->addWidget(spinTcCabW_);
-    customCabLayout->addWidget(new QLabel("H:", tcCustomCabWidget_));
-    spinTcCabH_ = new QSpinBox(tcCustomCabWidget_);
-    spinTcCabH_->setRange(16, 1024);
-    spinTcCabH_->setValue(128);
-    spinTcCabH_->setFixedHeight(24);
-    customCabLayout->addWidget(spinTcCabH_);
-    tcCustomCabWidget_->setVisible(false);
-    cabLayout->addWidget(tcCustomCabWidget_);
+    auto* cabRow = new QHBoxLayout();
+    cabRow->addWidget(new QLabel("Ukuran kotak (px):", patternGroup));
+    spinTcCabinet_ = new QSpinBox(patternGroup);
+    spinTcCabinet_->setRange(8, 1024);
+    spinTcCabinet_->setValue(64);
+    spinTcCabinet_->setFixedHeight(24);
+    cabRow->addWidget(spinTcCabinet_);
+    patternLayout->addLayout(cabRow);
 
-    grid->addWidget(cabGroup, row++, 0, 1, 2);
+    grid->addWidget(patternGroup, row++, 0, 1, 2);
 
     // --- Label Info ---
-    auto* labelGroup = new QGroupBox("Label Info di Tengah", testcardPage_);
+    auto* labelGroup = new QGroupBox("Label Info", testcardPage_);
     auto* labelLayout = new QVBoxLayout(labelGroup);
     labelLayout->setSpacing(4);
 
-    chkTcShowLabel_ = new QCheckBox("Tampilkan Label (nama, ukuran, XY)", labelGroup);
+    chkTcShowLabel_ = new QCheckBox("Tampilkan label (nama, SIZE, X Y)", labelGroup);
     chkTcShowLabel_->setChecked(true);
     labelLayout->addWidget(chkTcShowLabel_);
 
     auto* labelScaleLbl = new QLabel("Skala Label:", labelGroup);
     sliderTcLabelScale_ = new QSlider(Qt::Horizontal, labelGroup);
-    sliderTcLabelScale_->setRange(50, 200); // 0.5x ~ 2.0x (x100)
+    sliderTcLabelScale_->setRange(50, 300); // 0.5x ~ 3.0x (x100)
     sliderTcLabelScale_->setValue(100);
     labelLayout->addWidget(labelScaleLbl);
     labelLayout->addWidget(sliderTcLabelScale_);
@@ -412,18 +406,18 @@ void SourcesSettingsPanel::SetupTestCardPage() {
     stackWidget_->addWidget(testcardPage_);
 
     // Signals
-    connect(chkTcAutoColor_, &QCheckBox::toggled, this, [this](bool checked) {
-        sliderTcColor2_->setEnabled(!checked);
+    connect(btnTcAutoColor_, &QPushButton::clicked, this, [this]() {
+        auto* src = DisplayModel::Instance().GetSelectedSource();
+        if (!src || !IsTestCardType(src->type)) return;
+        DisplayModel::Instance().PushUndoState("Randomize TestCard Color");
+        src->testcard.seed = static_cast<uint32_t>(QRandomGenerator::global()->generate() | 1u);
         OnTestCardChanged();
     });
-    connect(sliderTcColor2_, &QSlider::valueChanged, this, &SourcesSettingsPanel::OnTestCardChanged);
-    connect(cbTcCabinetPreset_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
-        bool isCustom = (cbTcCabinetPreset_->currentData().toInt() < 0);
-        tcCustomCabWidget_->setVisible(isCustom);
-        OnTestCardChanged();
-    });
-    connect(spinTcCabW_, QOverload<int>::of(&QSpinBox::valueChanged), this, &SourcesSettingsPanel::OnTestCardChanged);
-    connect(spinTcCabH_, QOverload<int>::of(&QSpinBox::valueChanged), this, &SourcesSettingsPanel::OnTestCardChanged);
+    connect(sliderTcBrightness_, &QSlider::valueChanged, this, &SourcesSettingsPanel::OnTestCardChanged);
+    connect(spinTcCabinet_, QOverload<int>::of(&QSpinBox::valueChanged), this, &SourcesSettingsPanel::OnTestCardChanged);
+    connect(chkTcChecker_, &QCheckBox::toggled, this, &SourcesSettingsPanel::OnTestCardChanged);
+    connect(chkTcCrosshair_, &QCheckBox::toggled, this, &SourcesSettingsPanel::OnTestCardChanged);
+    connect(chkTcCircle_, &QCheckBox::toggled, this, &SourcesSettingsPanel::OnTestCardChanged);
     connect(chkTcShowLabel_, &QCheckBox::toggled, this, &SourcesSettingsPanel::OnTestCardChanged);
     connect(sliderTcLabelScale_, &QSlider::valueChanged, this, &SourcesSettingsPanel::OnTestCardChanged);
 }
@@ -433,42 +427,15 @@ void SourcesSettingsPanel::OnTestCardChanged() {
     auto* src = DisplayModel::Instance().GetSelectedSource();
     if (!src || !IsTestCardType(src->type)) return;
 
-    src->testcard.auto_color = chkTcAutoColor_->isChecked();
-
-    // 2nd color brightness slider -> darken factor
-    int brightnessVal = sliderTcColor2_->value(); // 10..90
-    // Simpan ke color2 sebagai persentase kecerahan: encode di alpha channel temporarily
-    // Untuk simplicity: color2 = kecerahan relative (brightness %) disimpan di field saja
-    // Karena warna auto, kita encode fraction as color2 field:
-    // color2 upper byte = brightness percent (10-90)
-    src->testcard.color2 = (uint32_t)((0xFF << 24) | ((brightnessVal * 255 / 100) << 16) |
-                                      ((brightnessVal * 255 / 100) << 8) | (brightnessVal * 255 / 100));
-
-    int presetVal = cbTcCabinetPreset_->currentData().toInt();
-    bool isCustom = (presetVal < 0);
-    src->testcard.cabinet_custom = isCustom;
-    if (isCustom) {
-        src->testcard.cabinet_w = spinTcCabW_->value();
-        src->testcard.cabinet_h = spinTcCabH_->value();
-    } else {
-        src->testcard.cabinet_w = presetVal;
-        src->testcard.cabinet_h = presetVal;
-    }
-
-    src->testcard.show_label  = chkTcShowLabel_->isChecked();
-    src->testcard.label_scale = sliderTcLabelScale_->value() / 100.0f;
-
-    // Simpan TestCard settings
+    // Seed diubah hanya lewat tombol Auto Color; di sini dipertahankan dari model.
     TestCardSettings tc = src->testcard;
-    tc.auto_color = chkTcAutoColor_->isChecked();
-    int bv = sliderTcColor2_->value();
-    tc.color2 = (uint32_t)((0xFF << 24) | ((bv*255/100) << 16) | ((bv*255/100) << 8) | (bv*255/100));
-    int pv = cbTcCabinetPreset_->currentData().toInt();
-    tc.cabinet_custom = (pv < 0);
-    if (tc.cabinet_custom) { tc.cabinet_w = spinTcCabW_->value(); tc.cabinet_h = spinTcCabH_->value(); }
-    else { tc.cabinet_w = pv; tc.cabinet_h = pv; }
-    tc.show_label  = chkTcShowLabel_->isChecked();
-    tc.label_scale = sliderTcLabelScale_->value() / 100.0f;
+    tc.brightness     = sliderTcBrightness_->value();
+    tc.cabinet_size   = spinTcCabinet_->value();
+    tc.draw_checker   = chkTcChecker_->isChecked();
+    tc.draw_crosshair = chkTcCrosshair_->isChecked();
+    tc.draw_circle    = chkTcCircle_->isChecked();
+    tc.show_label     = chkTcShowLabel_->isChecked();
+    tc.label_scale    = sliderTcLabelScale_->value() / 100.0f;
     auto* canvas = DisplayModel::Instance().GetActiveCanvas();
     if (canvas) DisplayModel::Instance().UpdateTestCardSettings(canvas->id, src->id, tc);
 }
@@ -499,16 +466,16 @@ void SourcesSettingsPanel::RefreshPanel() {
     // Sync Page with Tab
     CanvasViewTab activeTab = DisplayModel::Instance().GetActiveTab();
     bool isInput = (activeTab == CanvasViewTab::Input);
-    inputPage_->setSizePolicy(QSizePolicy::Preferred, isInput ? QSizePolicy::Preferred : QSizePolicy::Ignored);
-    outputPage_->setSizePolicy(QSizePolicy::Preferred, isInput ? QSizePolicy::Ignored : QSizePolicy::Preferred);
     bool isTestCard = IsTestCardType(src->type);
-    if (isTestCard && isInput) {
+    inputPage_->setSizePolicy(QSizePolicy::Preferred, (isInput && !isTestCard) ? QSizePolicy::Preferred : QSizePolicy::Ignored);
+    outputPage_->setSizePolicy(QSizePolicy::Preferred, (!isInput && !isTestCard) ? QSizePolicy::Preferred : QSizePolicy::Ignored);
+    if (isTestCard) {
         stackWidget_->setCurrentIndex(2);
     } else {
         stackWidget_->setCurrentIndex(isInput ? 0 : 1);
     }
     testcardPage_->setSizePolicy(QSizePolicy::Preferred,
-        (isTestCard && isInput) ? QSizePolicy::Preferred : QSizePolicy::Ignored);
+        isTestCard ? QSizePolicy::Preferred : QSizePolicy::Ignored);
     stackWidget_->updateGeometry();
     scrollArea_->updateGeometry();
 
@@ -533,21 +500,11 @@ void SourcesSettingsPanel::RefreshPanel() {
 
     // Populate TestCard values
     if (isTestCard) {
-        chkTcAutoColor_->setChecked(src->testcard.auto_color);
-        sliderTcColor2_->setEnabled(!src->testcard.auto_color);
-        // Find preset index for cabinet size
-        int cabVal = src->testcard.cabinet_w;
-        int presetIdx = 2; // default 128px
-        if (cabVal == 80)  presetIdx = 0;
-        else if (cabVal == 104) presetIdx = 1;
-        else if (cabVal == 128) presetIdx = 2;
-        else if (cabVal == 192) presetIdx = 3;
-        else { presetIdx = 4; } // Custom
-        cbTcCabinetPreset_->setCurrentIndex(presetIdx);
-        bool isCustom = (presetIdx == 4);
-        tcCustomCabWidget_->setVisible(isCustom);
-        spinTcCabW_->setValue(src->testcard.cabinet_w > 0 ? src->testcard.cabinet_w : 128);
-        spinTcCabH_->setValue(src->testcard.cabinet_h > 0 ? src->testcard.cabinet_h : 128);
+        sliderTcBrightness_->setValue(std::clamp(src->testcard.brightness, 10, 90));
+        spinTcCabinet_->setValue(src->testcard.cabinet_size > 0 ? src->testcard.cabinet_size : 64);
+        chkTcChecker_->setChecked(src->testcard.draw_checker);
+        chkTcCrosshair_->setChecked(src->testcard.draw_crosshair);
+        chkTcCircle_->setChecked(src->testcard.draw_circle);
         chkTcShowLabel_->setChecked(src->testcard.show_label);
         sliderTcLabelScale_->setValue((int)(src->testcard.label_scale * 100));
     }

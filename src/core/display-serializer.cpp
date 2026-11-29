@@ -50,12 +50,12 @@ obs_data_t* DisplaySerializer::SaveToObsData(const DisplayConfig& config) {
             // TestCard settings
             if (src.type == SourceType::TestCard) {
                 obs_data_t* tcData = obs_data_create();
-                obs_data_set_bool(tcData, "auto_color", src.testcard.auto_color);
-                obs_data_set_int(tcData, "color1", (long long)src.testcard.color1);
-                obs_data_set_int(tcData, "color2", (long long)src.testcard.color2);
-                obs_data_set_int(tcData, "cabinet_w", src.testcard.cabinet_w);
-                obs_data_set_int(tcData, "cabinet_h", src.testcard.cabinet_h);
-                obs_data_set_bool(tcData, "cabinet_custom", src.testcard.cabinet_custom);
+                obs_data_set_int(tcData, "seed", (long long)src.testcard.seed);
+                obs_data_set_int(tcData, "brightness", src.testcard.brightness);
+                obs_data_set_int(tcData, "cabinet_size", src.testcard.cabinet_size);
+                obs_data_set_bool(tcData, "draw_checker", src.testcard.draw_checker);
+                obs_data_set_bool(tcData, "draw_crosshair", src.testcard.draw_crosshair);
+                obs_data_set_bool(tcData, "draw_circle", src.testcard.draw_circle);
                 obs_data_set_bool(tcData, "show_label", src.testcard.show_label);
                 obs_data_set_double(tcData, "label_scale", src.testcard.label_scale);
                 obs_data_set_obj(sData, "testcard", tcData);
@@ -190,20 +190,32 @@ bool DisplaySerializer::LoadFromObsData(DisplayConfig& config, obs_data_t* data)
                     }
 
 
-                    // TestCard load
+                    // TestCard load (kompatibel dengan skema lama)
                     if (cs.type == SourceType::TestCard) {
                         obs_data_t* tcData = obs_data_get_obj(sData, "testcard");
                         if (tcData) {
-                            cs.testcard.auto_color    = obs_data_get_bool(tcData, "auto_color");
-                            cs.testcard.color1        = (uint32_t)obs_data_get_int(tcData, "color1");
-                            cs.testcard.color2        = (uint32_t)obs_data_get_int(tcData, "color2");
-                            cs.testcard.cabinet_w     = (int)obs_data_get_int(tcData, "cabinet_w");
-                            cs.testcard.cabinet_h     = (int)obs_data_get_int(tcData, "cabinet_h");
-                            cs.testcard.cabinet_custom= obs_data_get_bool(tcData, "cabinet_custom");
-                            cs.testcard.show_label    = obs_data_get_bool(tcData, "show_label");
-                            cs.testcard.label_scale   = (float)obs_data_get_double(tcData, "label_scale");
-                            if (cs.testcard.cabinet_w <= 0) cs.testcard.cabinet_w = 128;
-                            if (cs.testcard.cabinet_h <= 0) cs.testcard.cabinet_h = 128;
+                            if (obs_data_has_user_value(tcData, "seed"))
+                                cs.testcard.seed = (uint32_t)obs_data_get_int(tcData, "seed");
+                            if (obs_data_has_user_value(tcData, "brightness"))
+                                cs.testcard.brightness = (int)obs_data_get_int(tcData, "brightness");
+                            if (obs_data_has_user_value(tcData, "cabinet_size"))
+                                cs.testcard.cabinet_size = (int)obs_data_get_int(tcData, "cabinet_size");
+                            else if (obs_data_has_user_value(tcData, "cabinet_w")) // legacy field
+                                cs.testcard.cabinet_size = (int)obs_data_get_int(tcData, "cabinet_w");
+                            if (obs_data_has_user_value(tcData, "draw_checker"))
+                                cs.testcard.draw_checker = obs_data_get_bool(tcData, "draw_checker");
+                            if (obs_data_has_user_value(tcData, "draw_crosshair"))
+                                cs.testcard.draw_crosshair = obs_data_get_bool(tcData, "draw_crosshair");
+                            if (obs_data_has_user_value(tcData, "draw_circle"))
+                                cs.testcard.draw_circle = obs_data_get_bool(tcData, "draw_circle");
+                            if (obs_data_has_user_value(tcData, "show_label"))
+                                cs.testcard.show_label = obs_data_get_bool(tcData, "show_label");
+                            if (obs_data_has_user_value(tcData, "label_scale"))
+                                cs.testcard.label_scale = (float)obs_data_get_double(tcData, "label_scale");
+
+                            if (cs.testcard.cabinet_size < 8) cs.testcard.cabinet_size = 64;
+                            if (cs.testcard.brightness < 10) cs.testcard.brightness = 10;
+                            if (cs.testcard.brightness > 90) cs.testcard.brightness = 90;
                             if (cs.testcard.label_scale < 0.1f) cs.testcard.label_scale = 1.0f;
                             obs_data_release(tcData);
                         }
