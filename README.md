@@ -33,9 +33,9 @@ Plugin tidak mengubah resolusi kanvas utama OBS.
 
 Fokus: membereskan temuan T3–T9.
 
-- **T3 (z-order)** Komposit final dan preview Canvas Input kini memakai urutan render yang sama (back-to-front, indeks 0 = layer bawah) sesuai urutan pada daftar Sources.
+- **T3 (z-order)** Komposit final dan preview Canvas Input memakai urutan render yang sama: sumber paling atas pada daftar Sources tampil paling atas di Canvas Input/Output/projector.
 - **T4 (grid)** `grid_points` selalu dinormalkan agar cocok dengan `subdivisionX/Y` saat config dimuat dan saat subdivision diubah, sehingga model tetap sumber kebenaran (bukan salinan snapshot render).
-- **T5 (window projector)** Window projector dibuka lagi saat startup bila `window_projector_open` aktif (melalui `StartAllConfiguredProjectors`).
+- **T5 (window projector)** Flag `window_projector_open` kini disimpan saat window projector dibuka/ditutup, dan OBS membukanya lagi saat startup lewat `ProjectorManager::RestoreWindowProjectors()` (dipicu `OBS_FRONTEND_EVENT_FINISHED_LOADING`).
 - **T6 (lokalisasi)** Label menu, tombol, dan judul panel utama memakai `obs_module_text()` dengan kunci di `data/locale/en-US.ini`.
 - **T7 (thread safety)** `config_mutex_` menjadi recursive mutex, getter pencarian (`GetCanvasById`, `GetActiveCanvas`, `GetSourceById`, `GetSelectedSource`) terkunci, ditambah `GetConfigCopy()` untuk akses lintas-thread.
 - **T8 (Cancel)** Tombol Cancel menulis ulang config yang direstore ke disk, sehingga perubahan yang batal tidak ikut tersimpan.
@@ -382,8 +382,8 @@ Pengaman recursive render:
 
 - Stop projector hanya menutup jendela projector yang dibuka/dilacak plugin; projector yang dibuka manual langsung dari OBS tidak diklaim.
 - Config tanpa canvas aman: `active_canvas_id` dikosongkan dan tidak ada akses `canvases[0]`.
-- Urutan z input kini konsisten antara komposit final dan preview Canvas Input (back-to-front, indeks 0 = layer bawah).
-- `window_projector_open` sudah di-restore saat startup melalui `StartAllConfiguredProjectors`.
+- Urutan z input konsisten antara komposit final dan preview Canvas Input (sumber paling atas pada daftar tampil paling atas).
+- `window_projector_open` disimpan saat dibuka/ditutup dan di-restore saat startup melalui `RestoreWindowProjectors`.
 - Build script sudah portabel (auto-deteksi OBS + versi dari `buildspec.json`).
 - Lokalisasi mencakup label menu/tombol/panel utama; sebagian label panel lain masih hard-coded.
 - Model memakai recursive mutex dan getter pencarian yang terkunci; getter yang mengembalikan pointer mentah masih menyisakan pemakaian tanpa lock setelah pemanggilan (perbaikan penuh perlu redesign akses model).

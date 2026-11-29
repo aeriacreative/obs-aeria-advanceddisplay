@@ -1086,12 +1086,13 @@ technique Draw
                 gs_blend_state_push();
                 gs_reset_blend_state();
 
-                // Render Lower Zone (Input Sources) from bottom to top.
-                // sources[] holds back-to-front order (index 0 = bottom layer, matching
-                // the Sources list top-to-bottom), so iterate forward: iterating in
-                // reverse made the z-order the opposite of what the list showed.
+                // Render Lower Zone (Input Sources).
+                // The Sources list shows index 0 at the top, so draw the last entry
+                // first and index 0 last: the item at the top of the list ends up on
+                // top of the composite, matching Canvas Input/Output/projector.
                 auto inputSources = canvas.GetInputSources();
-                for (auto* src : inputSources) {
+                for (int _si = static_cast<int>(inputSources.size()) - 1; _si >= 0; --_si) {
+                    auto* src = inputSources[_si];
                     if (!src) continue;
                     if (IsTestCardType(src->type))
                         RenderTestCard(*src, canvas.id);
@@ -1478,8 +1479,10 @@ void CanvasSourceObs::RenderCanvasInputPreview(const std::string& canvasId, cons
     gs_reset_blend_state();
 
     auto inputSources = canvas.GetInputSources();
-    // Same back-to-front order as the final composite (index 0 = bottom layer).
-    for (auto* src : inputSources) {
+    // Same order as the final composite: index 0 (top of the Sources list) drawn
+    // last so it appears on top in the Canvas Input preview too.
+    for (int i = static_cast<int>(inputSources.size()) - 1; i >= 0; --i) {
+        auto* src = inputSources[i];
         if (src) {
             RenderInputSourceLayer(*src, canvas.id, clipRect);
         }

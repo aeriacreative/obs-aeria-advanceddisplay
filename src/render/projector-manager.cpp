@@ -266,6 +266,15 @@ void ProjectorManager::StartAllConfiguredProjectors() {
     }
 }
 
+void ProjectorManager::RestoreWindowProjectors() {
+    const DisplayConfig config = DisplayModel::Instance().GetConfigCopy();
+    for (const auto& canvas : config.canvases) {
+        if (canvas.window_projector_open) {
+            StartWindowProjector(canvas.id);
+        }
+    }
+}
+
 void ProjectorManager::StopAllProjectors() {
     auto fullscreenCopy = active_fullscreen_canvases_;
     for (const auto& cid : fullscreenCopy) {

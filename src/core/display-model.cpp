@@ -402,6 +402,21 @@ void DisplayModel::SetCanvasProjectorMonitor(const std::string& id, int monitorI
     }
 }
 
+void DisplayModel::SetCanvasWindowProjector(const std::string& id, bool open) {
+    bool changed = false;
+    {
+        std::lock_guard<std::recursive_mutex> lock(config_mutex_);
+        auto* canvas = GetCanvasById(id);
+        if (canvas && canvas->window_projector_open != open) {
+            canvas->window_projector_open = open;
+            changed = true;
+        }
+    }
+    if (changed) {
+        emit ConfigChanged();
+    }
+}
+
 CanvasSource* DisplayModel::GetSelectedSource() {
     std::lock_guard<std::recursive_mutex> lock(config_mutex_);
     auto* canvas = GetActiveCanvas();

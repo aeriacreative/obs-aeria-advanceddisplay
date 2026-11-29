@@ -66,6 +66,9 @@ namespace {
             AeriaDisplay::ProjectorManager::Instance().StopAllProjectors();
             AeriaDisplay::VideoFeedCapture::Instance().ReleaseResources();
             AeriaDisplay::CanvasSourceObs::Shutdown();
+        } else if (event == OBS_FRONTEND_EVENT_FINISHED_LOADING) {
+            // T5: reopen window projectors that were open when OBS last exited.
+            AeriaDisplay::ProjectorManager::Instance().RestoreWindowProjectors();
         } else if (event == OBS_FRONTEND_EVENT_THEME_CHANGED) {
             if (s_editor_window) {
                 QMetaObject::invokeMethod(s_editor_window, "OnObsThemeChanged", Qt::QueuedConnection);

@@ -41,6 +41,7 @@ public:
     bool MoveCanvas(const std::string& id, int delta); // -1 up, +1 down
     void SetCanvasSize(const std::string& id, uint32_t w, uint32_t h);
     void SetCanvasProjectorMonitor(const std::string& id, int monitorIndex);
+    void SetCanvasWindowProjector(const std::string& id, bool open);
 
     // Source / Frame management
     CanvasSource* GetSelectedSource();

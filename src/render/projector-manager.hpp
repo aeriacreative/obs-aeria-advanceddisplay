@@ -41,6 +41,10 @@ public:
     void StopAllProjectors();
     bool HasAnyActiveProjector() const;
 
+    // Restore window projectors flagged in the saved config (call at startup,
+    // after OBS finished loading and the main window exists).
+    void RestoreWindowProjectors();
+
 signals:
     void ProjectorStateChanged(const std::string& canvasId);
 

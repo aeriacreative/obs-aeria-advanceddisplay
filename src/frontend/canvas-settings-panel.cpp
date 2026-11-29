@@ -210,8 +210,9 @@ void CanvasSettingsPanel::OnToggleWindowProjector() {
 
     if (ProjectorManager::Instance().IsWindowProjectorActive(canvas->id)) {
         ProjectorManager::Instance().StopWindowProjector(canvas->id);
-    } else {
-        ProjectorManager::Instance().StartWindowProjector(canvas->id);
+        DisplayModel::Instance().SetCanvasWindowProjector(canvas->id, false);
+    } else if (ProjectorManager::Instance().StartWindowProjector(canvas->id)) {
+        DisplayModel::Instance().SetCanvasWindowProjector(canvas->id, true);
     }
     RefreshPanel();
 }
