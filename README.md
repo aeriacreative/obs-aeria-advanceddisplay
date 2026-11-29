@@ -43,7 +43,7 @@ Fokus: membereskan temuan T3–T9.
 
 ### Improvisasi (v0.3.0)
 
-- **Frame terkunci di Canvas Output** — saat tab **Canvas Output** aktif (mode *Transform* maupun *Edit Point*), badan frame tidak bisa digeser dengan drag. Seleksi, handle resize/rotate, dan edit titik sudut/subdivision tetap berfungsi.
+- **Frame terkunci saat Edit Point di Canvas Output** — saat tab **Canvas Output** berada di mode **Edit Point**, badan frame tidak bisa digeser dengan drag (fokus ke pengeditan titik sudut/subdivision). Di mode **Transform**, frame tetap bisa digeser; seleksi dan handle resize/rotate berfungsi di kedua mode.
 - **Tombol Reset Subdivision** — tombol baru di panel **Sources Settings**, tepat di bawah **Reset Perspective**. Fungsinya mengembalikan titik-titik subdivision ke posisi default (interpolasi bilinear dari corner) tanpa mengubah perspective maupun jumlah subdivision; berguna untuk membatalkan pengeditan titik mesh yang keliru.
 
 ---

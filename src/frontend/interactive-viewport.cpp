@@ -2205,9 +2205,11 @@ void InteractiveViewport::mouseMoveEvent(QMouseEvent* event) {
         return;
     }
 
-    // Canvas Output: frames are frozen while editing (selection and handle
-    // resize/rotate still work, but a body drag must not move the frame).
-    if (activeTab == CanvasViewTab::Output && drag_mode_ == DragMode::MoveSource) {
+    // Canvas Output in Edit Point mode: freeze frames so a body drag does not
+    // move them while editing points. Transform mode still allows moving.
+    if (activeTab == CanvasViewTab::Output &&
+        DisplayModel::Instance().GetEditMode() == OutputEditMode::EditPoint &&
+        drag_mode_ == DragMode::MoveSource) {
         active_snap_x_.clear();
         active_snap_y_.clear();
         SyncRenderState();
