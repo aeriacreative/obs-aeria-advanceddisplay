@@ -1096,8 +1096,60 @@ technique Draw
     // Forward declaration (dipakai oleh helper feed di bawah).
     void RenderInputSourceLayer(const CanvasSource& src, const std::string& ownerCanvasId,
                                 const gs_rect* restoreScissor);
+    void RenderCanvasWithTexRender(VirtualCanvas& canvas, uint32_t width, uint32_t height,
+                                   gs_texrender_t* texrender);
 
-    static gs_texrender_t* s_canvasFeedTexRender[kMaxRenderDepth] = {};
+    static gs_texrender_t* s_canvasFeedTexRender[kMaxRenderDepth] = {};       // input composite
+    static gs_texrender_t* s_canvasFeedOutTexRender[kMaxRenderDepth] = {};    // output target
+    static gs_texrender_t* s_canvasFeedOutInTexRender[kMaxRenderDepth] = {};  // output input-scratch
+
+    // Gambar tekstur feed ke rect input source (hormati rotasi/flip/crop).
+    static void DrawCanvasFeedTexture(gs_texture_t* tex, const CanvasSource& src,
+                                      uint32_t texW, uint32_t texH) {
+        if (!tex || texW == 0 || texH == 0) return;
+        const float tw = static_cast<float>(texW);
+        const float th = static_cast<float>(texH);
+
+        float cropL = std::clamp(src.input.crop_left, 0.0f, tw - 1.0f);
+        float cropT = std::clamp(src.input.crop_top, 0.0f, th - 1.0f);
+        float cropR = std::clamp(src.input.crop_right, 0.0f, tw - cropL - 1.0f);
+        float cropB = std::clamp(src.input.crop_bottom, 0.0f, th - cropT - 1.0f);
+        float u0 = cropL / tw;
+        float u1 = 1.0f - cropR / tw;
+        float v0 = cropT / th;
+        float v1 = 1.0f - cropB / th;
+        if (u1 <= u0) u1 = std::min(1.0f, u0 + (1.0f / tw));
+        if (v1 <= v0) v1 = std::min(1.0f, v0 + (1.0f / th));
+
+        gs_matrix_push();
+        gs_matrix_translate3f(src.input.x, src.input.y, 0.0f);
+        gs_matrix_translate3f(src.input.width * 0.5f, src.input.height * 0.5f, 0.0f);
+        if (std::fabs(src.input.rotation) > 0.01f)
+            gs_matrix_rotaa4f(0.0f, 0.0f, 1.0f, RAD(src.input.rotation));
+        if (src.input.flip_h || src.input.flip_v)
+            gs_matrix_scale3f(src.input.flip_h ? -1.0f : 1.0f, src.input.flip_v ? -1.0f : 1.0f, 1.0f);
+        gs_matrix_translate3f(-src.input.width * 0.5f, -src.input.height * 0.5f, 0.0f);
+
+        gs_effect_t* de = obs_get_base_effect(OBS_EFFECT_DEFAULT);
+        if (de) {
+            gs_blend_state_push();
+            gs_blend_function_separate(GS_BLEND_ONE, GS_BLEND_INVSRCALPHA, GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
+            gs_eparam_t* img = gs_effect_get_param_by_name(de, "image");
+            if (img) gs_effect_set_texture(img, tex);
+            while (gs_effect_loop(de, "Draw")) {
+                gs_render_start(false);
+                gs_texcoord(u0, v0, 0); gs_vertex2f(0.0f, 0.0f);
+                gs_texcoord(u1, v0, 0); gs_vertex2f(src.input.width, 0.0f);
+                gs_texcoord(u0, v1, 0); gs_vertex2f(0.0f, src.input.height);
+                gs_texcoord(u1, v0, 0); gs_vertex2f(src.input.width, 0.0f);
+                gs_texcoord(u1, v1, 0); gs_vertex2f(src.input.width, src.input.height);
+                gs_texcoord(u0, v1, 0); gs_vertex2f(0.0f, src.input.height);
+                gs_render_stop(GS_TRIS);
+            }
+            gs_blend_state_pop();
+        }
+        gs_matrix_pop();
+    }
 
     // Render composite zona input dari Virtual Canvas lain ke tekstur
     // (untuk SourceType::Canvas dengan feed = Input).
@@ -1150,46 +1202,70 @@ technique Draw
         return tex;
     }
 
+    // Render hasil OUTPUT (frame sudah di-warp) dari Virtual Canvas lain ke
+    // tekstur. Tidak lewat obs source canvas agar tetap bekerja saat canvas
+    // sumber tidak ada di scene (feed = Canvas Output sebelumnya blank).
+    static gs_texture_t* RenderCanvasOutputFeedTexture(const std::string& canvasId,
+                                                       uint32_t& outW, uint32_t& outH) {
+        outW = 0; outH = 0;
+        VirtualCanvas canvas;
+        if (!DisplayModel::Instance().GetCanvasSnapshot(canvasId, canvas)) return nullptr;
+        if (t_activeCanvasIds.count(canvas.id) > 0) return nullptr;
+        if (s_renderDepth >= kMaxRenderDepth) return nullptr;
+        outW = canvas.width; outH = canvas.height;
+        if (outW == 0 || outH == 0) return nullptr;
+
+        int depthIdx = std::clamp(s_renderDepth, 0, kMaxRenderDepth - 1);
+        if (!s_canvasFeedOutTexRender[depthIdx]) {
+            s_canvasFeedOutTexRender[depthIdx] = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
+        }
+        if (!s_canvasFeedOutInTexRender[depthIdx]) {
+            s_canvasFeedOutInTexRender[depthIdx] = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
+        }
+        gs_texrender_t* outTR = s_canvasFeedOutTexRender[depthIdx];
+        gs_texrender_t* inTR = s_canvasFeedOutInTexRender[depthIdx];
+        if (!outTR || !inTR) return nullptr;
+        if (t_activeTexRenders.count(outTR) > 0 || t_activeTexRenders.count(inTR) > 0) return nullptr;
+
+        gs_texture_t* tex = nullptr;
+        {
+            ScopedTexRenderGuard trGuard(outTR);
+            if (!trGuard.inserted) return nullptr;
+            gs_texrender_reset(outTR);
+            gs_set_scissor_rect(nullptr);
+            if (gs_texrender_begin(outTR, outW, outH)) {
+                vec4 zero; vec4_set(&zero, 0.0f, 0.0f, 0.0f, 0.0f);
+                gs_clear(GS_CLEAR_COLOR, &zero, 0.0f, 0);
+                gs_ortho(0.0f, static_cast<float>(outW), 0.0f, static_cast<float>(outH),
+                         -100.0f, 100.0f);
+                // RenderCanvasWithTexRender menggambar composite input + frame
+                // (output) ke render target yang sedang aktif, yaitu outTR.
+                RenderCanvasWithTexRender(canvas, outW, outH, inTR);
+                gs_texrender_end(outTR);
+                tex = gs_texrender_get_texture(outTR);
+            }
+        }
+        return tex;
+    }
+
     void RenderInputSourceLayer(const CanvasSource& src, const std::string& ownerCanvasId,
                                 const gs_rect* restoreScissor = nullptr) {
         if (!src.visible) return;
 
-        // Virtual Canvas source dengan feed = Input: render composite input canvas lain.
-        if (src.type == SourceType::Canvas && src.canvas_feed == CanvasFeed::Input &&
+        // Virtual Canvas source: render composite input atau output canvas lain.
+        if (src.type == SourceType::Canvas &&
             !src.target_name.empty() && src.target_name != ownerCanvasId) {
             uint32_t cw = 0, ch = 0;
-            gs_texture_t* feedTex = RenderCanvasInputFeedTexture(src.target_name, cw, ch);
+            gs_texture_t* feedTex = (src.canvas_feed == CanvasFeed::Output)
+                ? RenderCanvasOutputFeedTexture(src.target_name, cw, ch)
+                : RenderCanvasInputFeedTexture(src.target_name, cw, ch);
             if (feedTex && cw > 0 && ch > 0) {
-                gs_matrix_push();
-                gs_matrix_translate3f(src.input.x, src.input.y, 0.0f);
-                gs_matrix_translate3f(src.input.width * 0.5f, src.input.height * 0.5f, 0.0f);
-                if (std::fabs(src.input.rotation) > 0.01f)
-                    gs_matrix_rotaa4f(0.0f, 0.0f, 1.0f, RAD(src.input.rotation));
-                if (src.input.flip_h || src.input.flip_v)
-                    gs_matrix_scale3f(src.input.flip_h ? -1.0f : 1.0f, src.input.flip_v ? -1.0f : 1.0f, 1.0f);
-                gs_matrix_translate3f(-src.input.width * 0.5f, -src.input.height * 0.5f, 0.0f);
-
-                gs_effect_t* de = obs_get_base_effect(OBS_EFFECT_DEFAULT);
-                if (de) {
-                    gs_blend_state_push();
-                    gs_blend_function_separate(GS_BLEND_ONE, GS_BLEND_INVSRCALPHA, GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
-                    gs_eparam_t* img = gs_effect_get_param_by_name(de, "image");
-                    if (img) gs_effect_set_texture(img, feedTex);
-                    while (gs_effect_loop(de, "Draw")) {
-                        gs_render_start(false);
-                        gs_texcoord(0.0f, 0.0f, 0); gs_vertex2f(0.0f, 0.0f);
-                        gs_texcoord(1.0f, 0.0f, 0); gs_vertex2f(src.input.width, 0.0f);
-                        gs_texcoord(0.0f, 1.0f, 0); gs_vertex2f(0.0f, src.input.height);
-                        gs_texcoord(1.0f, 0.0f, 0); gs_vertex2f(src.input.width, 0.0f);
-                        gs_texcoord(1.0f, 1.0f, 0); gs_vertex2f(src.input.width, src.input.height);
-                        gs_texcoord(0.0f, 1.0f, 0); gs_vertex2f(0.0f, src.input.height);
-                        gs_render_stop(GS_TRIS);
-                    }
-                    gs_blend_state_pop();
-                }
-                gs_matrix_pop();
+                DrawCanvasFeedTexture(feedTex, src, cw, ch);
+                gs_set_scissor_rect(restoreScissor);
+                return;
             }
-            return;
+            // Bila feed langsung gagal (mis. rekursi), lanjut ke jalur lama
+            // (obs source canvas) sebagai upaya terakhir.
         }
 
         obs_source_t* targetSource = nullptr;
@@ -1672,6 +1748,14 @@ void CanvasSourceObs::Shutdown() {
         if (s_canvasFeedTexRender[i]) {
             gs_texrender_destroy(s_canvasFeedTexRender[i]);
             s_canvasFeedTexRender[i] = nullptr;
+        }
+        if (s_canvasFeedOutTexRender[i]) {
+            gs_texrender_destroy(s_canvasFeedOutTexRender[i]);
+            s_canvasFeedOutTexRender[i] = nullptr;
+        }
+        if (s_canvasFeedOutInTexRender[i]) {
+            gs_texrender_destroy(s_canvasFeedOutInTexRender[i]);
+            s_canvasFeedOutInTexRender[i] = nullptr;
         }
     }
     if (s_previewTexRender) {

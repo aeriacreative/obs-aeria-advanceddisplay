@@ -58,7 +58,7 @@ Fokus: merombak Canvas Source **TestCard** agar berfungsi seperti *Test Pattern 
 - Karena digambar di zona input, pola otomatis muncul di **Canvas Input**, lalu **ter-warp** di **Canvas Output/projector** (label ikut transformasi).
 - Warna tiap Frame **berbeda** dan deterministik dari (seed, id Frame); menekan tombol **Auto Color** memberi warna acak baru ke semua Frame.
 - **Maksimal satu TestCard per Virtual Canvas** (menu dinonaktifkan bila sudah ada). Lock = tidak terjadi apa-apa; Hide = hilang seperti sumber lain.
-- TestCard digambar **paling atas** di zona input (mendominasi area Frame).
+- TestCard mengikuti **urutan layer** Sources (bukan dipaksa paling atas).
 
 ### Perbaikan bug
 - **Canvas Input blank** — `RenderCanvasInputPreview` sekarang juga merender TestCard (sebelumnya `RenderInputSourceLayer` melewati tipe TestCard).
@@ -77,6 +77,15 @@ Fokus: merombak Canvas Source **TestCard** agar berfungsi seperti *Test Pattern 
 - **Virtual Canvas sebagai sumber** — menu **Virtual Canvas** di Add source; memilih canvas lain sebagai input (pengaturan seperti Program Out/Scene, plus pilihan **Canvas Feed**: `Canvas Input` (default) atau `Canvas Output`).
 - **UI full Bahasa Inggris** (label, tooltip, judul dialog).
 - Teks kredit di bawah editor: teks putih tipis **bisa diklik** (membuka github.com/aeriacreative).
+
+---
+
+## Perubahan v0.3.2 — Perbaikan Virtual Canvas (Canvas Output)
+
+- **Feed `Canvas Output` tidak lagi blank.** Sebelumnya feed output dirender lewat obs source canvas internal; bila canvas sumber tidak berada di scene, hasilnya kosong. Sekarang composite output (input + frame yang sudah di-warp) dirender langsung ke tekstur milik plugin (`RenderCanvasOutputFeedTexture`) lalu ditempel ke rect sumber. Feed `Canvas Input` tetap seperti sebelumnya.
+- **Crop / rotation / flip konsisten** untuk kedua feed lewat `DrawCanvasFeedTexture` (UV crop dihitung dari ukuran tekstur feed).
+- Proteksi rekursi tetap berlaku (canvas yang sedang dirender tidak bisa mereferensikan dirinya sendiri, kedalaman render dibatasi).
+- Ukuran default sumber Virtual Canvas tetap mengikuti ukuran canvas sumber dan diletakkan di tengah canvas pemilik.
 
 ---
 
