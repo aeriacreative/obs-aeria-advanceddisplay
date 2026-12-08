@@ -13,8 +13,10 @@
 #include <QWheelEvent>
 #include <QWindow>
 #include <graphics/graphics.h>
+#include <graphics/vec2.h>
 #include <graphics/vec4.h>
 #include <obs-frontend-api.h>
+#include <obs-module.h>
 #include <algorithm>
 #include <cmath>
 
@@ -354,6 +356,120 @@ namespace {
             QPointF p1(a.x() + ux * endPos, a.y() + uy * endPos);
             DrawLineGPU(p0, p1, thickness, c, alphaOverride);
         }
+    }
+
+    // Overlay pratinjau masking Frame di tab Canvas Input.
+    // Area yang dipotong oleh mask (di luar rect mask) digelapkan dengan
+    // transisi feather, sehingga hasilnya sama seperti yang tampil di Canvas
+    // Output. Invert membalik area yang dipotong.
+    static const char* kFrameMaskPreviewShader = R"(
+uniform float4x4 ViewProj;
+uniform float4 mask_rect;
+uniform float2 mask_feather;
+uniform float mask_invert;
+uniform float4 overlay_color;
+
+struct VertDataIn {
+    float4 pos : POSITION;
+    float2 uv  : TEXCOORD0;
+};
+
+struct VertDataOut {
+    float4 pos : POSITION;
+    float2 uv  : TEXCOORD0;
+};
+
+VertDataOut VSDefault(VertDataIn v_in)
+{
+    VertDataOut vert_out;
+    vert_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+    vert_out.uv  = v_in.uv;
+    return vert_out;
+}
+
+float4 PSMaskPreview(VertDataOut v_in) : TARGET
+{
+    float2 mf = max(mask_feather, float2(1e-5, 1e-5));
+    float aL = smoothstep(mask_rect.x - mf.x, mask_rect.x + mf.x, v_in.uv.x);
+    float aR = 1.0 - smoothstep(mask_rect.z - mf.x, mask_rect.z + mf.x, v_in.uv.x);
+    float aT = smoothstep(mask_rect.y - mf.y, mask_rect.y + mf.y, v_in.uv.y);
+    float aB = 1.0 - smoothstep(mask_rect.w - mf.y, mask_rect.w + mf.y, v_in.uv.y);
+    float mask = aL * aR * aT * aB;
+    if (mask_invert > 0.5) {
+        mask = 1.0 - mask;
+    }
+    float cover = clamp(1.0 - mask, 0.0, 1.0);
+    return float4(overlay_color.rgb, overlay_color.a * cover);
+}
+
+technique Draw
+{
+    pass
+    {
+        vertex_shader = VSDefault(v_in);
+        pixel_shader  = PSMaskPreview(v_in);
+    }
+}
+)";
+
+    void DrawFrameMaskPreviewGPU(const QRectF& rect, const InputTransform& input) {
+        if (!input.HasFrameMask()) return;
+        float w = static_cast<float>(rect.width());
+        float h = static_cast<float>(rect.height());
+        if (w <= 1.0f || h <= 1.0f) return;
+
+        static gs_effect_t* effect = nullptr;
+        if (!effect) {
+            char* errStr = nullptr;
+            effect = gs_effect_create(kFrameMaskPreviewShader, "frame_mask_preview", &errStr);
+            if (!effect && errStr) {
+                blog(LOG_WARNING, "[aeria-advanceddisplay] Failed to compile frame_mask_preview shader: %s", errStr);
+            }
+            if (errStr) bfree(errStr);
+        }
+        if (!effect) return;
+
+        float ml = std::clamp(input.mask_left, 0.0f, w - 1.0f);
+        float mt = std::clamp(input.mask_top, 0.0f, h - 1.0f);
+        float mr = std::clamp(input.mask_right, 0.0f, w - ml - 1.0f);
+        float mb = std::clamp(input.mask_bottom, 0.0f, h - mt - 1.0f);
+        float feather = std::max(0.0f, input.mask_feather);
+
+        vec4 maskRect;
+        vec4_set(&maskRect, ml / w, mt / h, 1.0f - mr / w, 1.0f - mb / h);
+        vec2 maskFeather;
+        vec2_set(&maskFeather, feather / w, feather / h);
+        vec4 overlayColor;
+        vec4_set(&overlayColor, 0.02f, 0.02f, 0.03f, 0.82f);
+
+        gs_eparam_t* rectParam = gs_effect_get_param_by_name(effect, "mask_rect");
+        gs_eparam_t* featherParam = gs_effect_get_param_by_name(effect, "mask_feather");
+        gs_eparam_t* invertParam = gs_effect_get_param_by_name(effect, "mask_invert");
+        gs_eparam_t* colorParam = gs_effect_get_param_by_name(effect, "overlay_color");
+        if (rectParam) gs_effect_set_vec4(rectParam, &maskRect);
+        if (featherParam) gs_effect_set_vec2(featherParam, &maskFeather);
+        if (invertParam) gs_effect_set_float(invertParam, input.mask_invert ? 1.0f : 0.0f);
+        if (colorParam) gs_effect_set_vec4(colorParam, &overlayColor);
+
+        const float x0 = static_cast<float>(rect.left());
+        const float y0 = static_cast<float>(rect.top());
+        const float x1 = static_cast<float>(rect.right());
+        const float y1 = static_cast<float>(rect.bottom());
+
+        gs_blend_state_push();
+        gs_enable_blending(true);
+        gs_blend_function(GS_BLEND_SRCALPHA, GS_BLEND_INVSRCALPHA);
+        while (gs_effect_loop(effect, "Draw")) {
+            gs_render_start(false);
+            gs_texcoord(0.0f, 0.0f, 0); gs_vertex2f(x0, y0);
+            gs_texcoord(1.0f, 0.0f, 0); gs_vertex2f(x1, y0);
+            gs_texcoord(0.0f, 1.0f, 0); gs_vertex2f(x0, y1);
+            gs_texcoord(1.0f, 0.0f, 0); gs_vertex2f(x1, y0);
+            gs_texcoord(1.0f, 1.0f, 0); gs_vertex2f(x1, y1);
+            gs_texcoord(0.0f, 1.0f, 0); gs_vertex2f(x0, y1);
+            gs_render_stop(GS_TRIS);
+        }
+        gs_blend_state_pop();
     }
 
     void DrawCircleGPU(const QPointF& center, float radius, const QColor& fillCol, const QColor& borderCol, float borderThick) {
@@ -1040,6 +1156,10 @@ void InteractiveViewport::RenderOnGraphicsThread(uint32_t cx, uint32_t cy) {
             DrawSolidRectGPU(static_cast<float>(fr.x()), static_cast<float>(fr.y()),
                              static_cast<float>(fr.width()), static_cast<float>(fr.height()),
                              QColor(255, 255, 255), isSel ? 0.07f : 0.03f);
+
+            // Preview masking: area Frame yang terpotong mask digelapkan di
+            // Canvas Input, mengikuti inset + feather + invert dari Output.
+            DrawFrameMaskPreviewGPU(fr, frame->input);
 
             if (!isSel) {
                 float ut = 1.2f * pxToCanvas;

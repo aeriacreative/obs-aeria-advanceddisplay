@@ -10,6 +10,8 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QSlider>
+#include <QElapsedTimer>
+#include <QString>
 #include "style-constants.hpp"
 
 namespace AeriaDisplay {
@@ -66,8 +68,13 @@ private:
     QDoubleSpinBox* spinMaskRight_ = nullptr;
     QDoubleSpinBox* spinMaskBottom_ = nullptr;
     QDoubleSpinBox* spinMaskFeather_ = nullptr;
+    QSlider* sliderMaskFeather_ = nullptr;
     QCheckBox* chkMaskInvert_ = nullptr;
     QPushButton* btnMaskReset_ = nullptr;
+
+    // Coalesce rapid mask edits (typing / slider drag) into one undo entry.
+    QElapsedTimer maskEditTimer_;
+    QString maskUndoTarget_;
 
     // Output Page Controls
     QWidget* outputPage_ = nullptr;

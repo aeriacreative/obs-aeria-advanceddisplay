@@ -9,6 +9,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QSlider>
+#include <QSignalBlocker>
 #include <QColorDialog>
 #include <QRandomGenerator>
 #include <QGroupBox>
@@ -198,12 +199,31 @@ void SourcesSettingsPanel::SetupInputPage() {
     lblFeather->setMinimumWidth(70);
     fmGrid->addWidget(lblFeather, 3, 0);
     spinMaskFeather_ = CreateCoordSpinBox(frameMaskWidget_, 0.0, 2000.0);
-    connect(spinMaskFeather_, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, &SourcesSettingsPanel::OnInputValuesChanged);
+    connect(spinMaskFeather_, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [this](double v) {
+        if (sliderMaskFeather_) {
+            QSignalBlocker blocker(sliderMaskFeather_);
+            sliderMaskFeather_->setValue(static_cast<int>(std::lround(v)));
+        }
+        OnInputValuesChanged();
+    });
     fmGrid->addWidget(spinMaskFeather_, 3, 1);
+
+    // Slider pelengkap untuk Feather: drag cepat, nilai tetap sinkron dengan spinbox.
+    sliderMaskFeather_ = new QSlider(Qt::Horizontal, frameMaskWidget_);
+    sliderMaskFeather_->setRange(0, 500);
+    sliderMaskFeather_->setSingleStep(1);
+    sliderMaskFeather_->setPageStep(10);
+    sliderMaskFeather_->setFixedHeight(24);
+    sliderMaskFeather_->setCursor(Qt::PointingHandCursor);
+    connect(sliderMaskFeather_, &QSlider::valueChanged, this, [this](int v) {
+        if (updating_ || !spinMaskFeather_) return;
+        spinMaskFeather_->setValue(static_cast<double>(v));
+    });
+    fmGrid->addWidget(sliderMaskFeather_, 3, 2, 1, 2);
 
     chkMaskInvert_ = new QCheckBox("Invert Mask", frameMaskWidget_);
     connect(chkMaskInvert_, &QCheckBox::toggled, this, &SourcesSettingsPanel::OnInputValuesChanged);
-    fmGrid->addWidget(chkMaskInvert_, 3, 2, 1, 2);
+    fmGrid->addWidget(chkMaskInvert_, 4, 0, 1, 4);
 
     btnMaskReset_ = new QPushButton("Reset Mask", frameMaskWidget_);
     btnMaskReset_->setFixedHeight(24);
@@ -220,7 +240,7 @@ void SourcesSettingsPanel::SetupInputPage() {
         updating_ = false;
         OnInputValuesChanged();
     });
-    fmGrid->addWidget(btnMaskReset_, 4, 0, 1, 4);
+    fmGrid->addWidget(btnMaskReset_, 5, 0, 1, 4);
 
     frameMaskWidget_->setVisible(false);
     grid->addWidget(frameMaskWidget_, 6, 0, 1, 2);
@@ -597,6 +617,10 @@ void SourcesSettingsPanel::RefreshPanel() {
             spinMaskRight_->setValue(src->input.mask_right);
             spinMaskBottom_->setValue(src->input.mask_bottom);
             spinMaskFeather_->setValue(src->input.mask_feather);
+            if (sliderMaskFeather_) {
+                QSignalBlocker blocker(sliderMaskFeather_);
+                sliderMaskFeather_->setValue(static_cast<int>(std::lround(src->input.mask_feather)));
+            }
             chkMaskInvert_->setChecked(src->input.mask_invert);
         }
     }
@@ -689,6 +713,28 @@ void SourcesSettingsPanel::OnInputValuesChanged() {
         in.mask_bottom = static_cast<float>(spinMaskBottom_->value());
         in.mask_feather = static_cast<float>(spinMaskFeather_->value());
         in.mask_invert = chkMaskInvert_->isChecked();
+
+        // Daftarkan perubahan masking ke undo. Edit beruntun (mengetik angka
+        // atau menggeser slider) digabung menjadi satu entri per burst supaya
+        // satu langkah undo tidak menghapus seluruh masking sekaligus.
+        bool maskChanged =
+            std::fabs(in.mask_left   - src->input.mask_left)   > 0.01f ||
+            std::fabs(in.mask_top    - src->input.mask_top)    > 0.01f ||
+            std::fabs(in.mask_right  - src->input.mask_right)  > 0.01f ||
+            std::fabs(in.mask_bottom - src->input.mask_bottom) > 0.01f ||
+            std::fabs(in.mask_feather - src->input.mask_feather) > 0.01f ||
+            (in.mask_invert != src->input.mask_invert);
+        if (maskChanged) {
+            const QString srcId = QString::fromStdString(src->id);
+            bool newBurst = (maskUndoTarget_ != srcId) ||
+                            !maskEditTimer_.isValid() ||
+                            maskEditTimer_.elapsed() > 600;
+            if (newBurst) {
+                DisplayModel::Instance().PushUndoState("Mask Frame");
+                maskUndoTarget_ = srcId;
+            }
+            maskEditTimer_.restart();
+        }
     }
 
     DisplayModel::Instance().UpdateSourceInput(canvas->id, src->id, in);
