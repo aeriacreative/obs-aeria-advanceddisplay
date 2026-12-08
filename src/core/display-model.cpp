@@ -51,6 +51,20 @@ namespace {
         return "Frame " + std::to_string(idx);
     }
 
+    // Upper zone = Frames + Output Masking (MSK). Number of leading sources
+    // that belong to the upper zone; input sources start right after this.
+    size_t UpperZoneCount(const VirtualCanvas& canvas) {
+        size_t count = 0;
+        for (const auto& s : canvas.sources) {
+            if (IsOutputTransformType(s.type)) {
+                ++count;
+            } else {
+                break;
+            }
+        }
+        return count;
+    }
+
     std::string NextUniqueCanvasName(const DisplayConfig& cfg) {
         auto exists = [&cfg](const std::string& name) {
             for (const auto& c : cfg.canvases) {
@@ -603,11 +617,10 @@ std::string DisplayModel::AddSource(const std::string& canvasId, SourceType type
         }
 
         // Organization rule:
-        // Frames go to the upper zone (beginning of sources vector)
-        // Input sources go to the lower zone (end of sources vector)
-        if (IsFrameType(type)) {
-            size_t frameCount = canvas->GetFrames().size();
-            canvas->sources.insert(canvas->sources.begin() + frameCount, cs);
+        // Frames + Output Masking (MSK) go to the upper zone (beginning of
+        // sources vector); input sources go to the lower zone (end of vector).
+        if (IsOutputTransformType(type)) {
+            canvas->sources.insert(canvas->sources.begin() + UpperZoneCount(*canvas), cs);
         } else {
             canvas->sources.push_back(cs);
         }
@@ -703,9 +716,9 @@ bool DisplayModel::MoveSource(const std::string& canvasId, const std::string& so
         if (canvas->sources[i].id == sourceId) {
             int targetIdx = static_cast<int>(i) + delta;
             if (targetIdx >= 0 && targetIdx < static_cast<int>(canvas->sources.size())) {
-                bool currIsFrame = IsFrameType(canvas->sources[i].type);
-                bool targetIsFrame = IsFrameType(canvas->sources[targetIdx].type);
-                if (currIsFrame != targetIsFrame) {
+                bool currIsUpper = IsOutputTransformType(canvas->sources[i].type);
+                bool targetIsUpper = IsOutputTransformType(canvas->sources[targetIdx].type);
+                if (currIsUpper != targetIsUpper) {
                     return false;
                 }
 
@@ -832,9 +845,8 @@ std::string DisplayModel::DuplicateSource(const std::string& canvasId, const std
         }
         newId = dup.id;
 
-        if (IsFrameType(dup.type)) {
-            size_t frameCount = canvas->GetFrames().size();
-            canvas->sources.insert(canvas->sources.begin() + frameCount, dup);
+        if (IsOutputTransformType(dup.type)) {
+            canvas->sources.insert(canvas->sources.begin() + UpperZoneCount(*canvas), dup);
         } else {
             canvas->sources.push_back(dup);
         }
@@ -870,9 +882,8 @@ std::string DisplayModel::PasteSource(const std::string& canvasId) {
         }
         newId = pasted.id;
 
-        if (IsFrameType(pasted.type)) {
-            size_t frameCount = canvas->GetFrames().size();
-            canvas->sources.insert(canvas->sources.begin() + frameCount, pasted);
+        if (IsOutputTransformType(pasted.type)) {
+            canvas->sources.insert(canvas->sources.begin() + UpperZoneCount(*canvas), pasted);
         } else {
             canvas->sources.push_back(pasted);
         }

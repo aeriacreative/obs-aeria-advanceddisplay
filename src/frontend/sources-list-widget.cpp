@@ -259,21 +259,19 @@ void SourcesListWidget::RefreshList() {
         return;
     }
 
-    // Populate Frames (Upper Zone)
-    auto frames = canvas->GetFrames();
-    for (size_t i = 0; i < frames.size(); ++i) {
-        auto* f = frames[i];
+    // Populate Upper Zone: Frames + Output Masking (MSK)
+    for (auto& s : canvas->sources) {
+        if (!IsOutputTransformType(s.type)) continue;
         auto* item = new QListWidgetItem(framesList_);
-        item->setData(Qt::UserRole, QString::fromStdString(f->id));
+        item->setData(Qt::UserRole, QString::fromStdString(s.id));
         item->setSizeHint(QSize(0, 28));
         framesList_->setItemWidget(
-            item, CreateSourceRowWidget(framesList_, canvas->id, *f, true, QString::fromStdString(f->name)));
+            item, CreateSourceRowWidget(framesList_, canvas->id, s, true, QString::fromStdString(s.name)));
     }
 
-    // Populate Inputs (Lower Zone). Output Masking juga tinggal di sini agar
-    // bisa dipilih/diedit, meskipun tidak ikut komposit Canvas Input.
+    // Populate Lower Zone: input sources (Output Masking tidak ikut di sini).
     for (auto& in : canvas->sources) {
-        if (IsFrameType(in.type)) continue;
+        if (IsOutputTransformType(in.type)) continue;
         QString label = QString::fromStdString(in.name);
         if (in.type != SourceType::Canvas && !in.target_name.empty() && in.target_name != in.name) {
             label += " (" + QString::fromStdString(in.target_name) + ")";
@@ -348,8 +346,8 @@ void SourcesListWidget::PopulateAddMenu(QMenu* menu) {
             DisplayModel::Instance().UpdateOutputMaskSettings(cid, id, om);
         }
     });
-    maskSub->addAction("Pen Tool", [this, cid = canvas->id]() {
-        std::string id = DisplayModel::Instance().AddSource(cid, SourceType::OutputMask, "Mask Pen");
+    maskSub->addAction("Freeform", [this, cid = canvas->id]() {
+        std::string id = DisplayModel::Instance().AddSource(cid, SourceType::OutputMask, "Mask Freeform");
         auto* c = DisplayModel::Instance().GetCanvasById(cid);
         auto* s = c ? DisplayModel::Instance().GetSourceById(cid, id) : nullptr;
         if (s) {

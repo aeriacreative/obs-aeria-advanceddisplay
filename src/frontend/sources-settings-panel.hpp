@@ -91,8 +91,10 @@ private:
     QPushButton* btnOutMaskResetShape_ = nullptr;
     QSpinBox* spinSubdivX_ = nullptr;      // columns
     QSpinBox* spinSubdivY_ = nullptr;      // rows
+    QWidget* subdivBox_ = nullptr;         // hidden for Output Masking
     QPushButton* btnResetWarp_ = nullptr;
     QPushButton* btnResetSubdiv_ = nullptr;
+    QWidget* flipOutBox_ = nullptr;        // hidden for Output Masking
     QPushButton* btnOutFlipH_ = nullptr;
     QPushButton* btnOutFlipV_ = nullptr;
 

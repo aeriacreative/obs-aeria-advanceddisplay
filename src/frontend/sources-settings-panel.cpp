@@ -298,7 +298,7 @@ void SourcesSettingsPanel::SetupOutputPage() {
     cbMaskShape_ = new QComboBox(outputMaskWidget_);
     cbMaskShape_->addItem("Rectangle");
     cbMaskShape_->addItem("Circle");
-    cbMaskShape_->addItem("Pen Tool");
+    cbMaskShape_->addItem("Freeform");
     cbMaskShape_->setFixedHeight(24);
     omGrid->addWidget(cbMaskShape_, 1, 1);
     connect(cbMaskShape_, QOverload<int>::of(&QComboBox::currentIndexChanged),
@@ -354,7 +354,8 @@ void SourcesSettingsPanel::SetupOutputPage() {
     layout->addWidget(outputMaskWidget_);
 
     // Subdivision X/Y — direct spinboxes (no dropdown)
-    auto* subGridBox = new QWidget(outputPage_);
+    subdivBox_ = new QWidget(outputPage_);
+    auto* subGridBox = subdivBox_;
     auto* subGridLayout = new QGridLayout(subGridBox);
     subGridLayout->setContentsMargins(0, 0, 0, 0);
     subGridLayout->setHorizontalSpacing(6);
@@ -433,7 +434,8 @@ void SourcesSettingsPanel::SetupOutputPage() {
     layout->addWidget(btnResetSubdiv_);
 
     // Flip Output Buttons (membalik konten dalam frame, bukan frame itu sendiri)
-    auto* flipOutBox = new QWidget(outputPage_);
+    flipOutBox_ = new QWidget(outputPage_);
+    auto* flipOutBox = flipOutBox_;
     auto* flipOutLayout = new QHBoxLayout(flipOutBox);
     flipOutLayout->setContentsMargins(0, 0, 0, 0);
     flipOutLayout->setSpacing(6);
@@ -757,6 +759,12 @@ void SourcesSettingsPanel::RefreshPanel() {
             chkOutMaskInvert_->setChecked(src->output_mask.invert);
         }
     }
+
+    // Output Masking memakai quad homography saja: subdivision mesh dan flip
+    // output tidak berpengaruh, jadi sembunyikan properti tersebut.
+    if (subdivBox_) subdivBox_->setVisible(!isOutMask);
+    if (btnResetSubdiv_) btnResetSubdiv_->setVisible(!isOutMask);
+    if (flipOutBox_) flipOutBox_->setVisible(!isOutMask);
     if (!isFrame) {
         spinInLeft_->setValue(src->input.crop_left);
         spinInTop_->setValue(src->input.crop_top);

@@ -1,6 +1,6 @@
 # Aeria Advanced Display untuk OBS Studio
 
-Plugin OBS untuk membuat **Virtual Canvas**, menyusun sumber secara berlapis, lalu memetakan hasilnya ke layer output/frame dengan *warping*, *mesh subdivision*, *frame masking*, dan projector multi-monitor. Dokumentasi ini disusun ulang dari source code aktual pada working tree `v0.3.5`, bukan dari README lama.
+Plugin OBS untuk membuat **Virtual Canvas**, menyusun sumber secara berlapis, lalu memetakan hasilnya ke layer output/frame dengan *warping*, *mesh subdivision*, *frame masking*, dan projector multi-monitor. Dokumentasi ini disusun ulang dari source code aktual pada working tree `v0.3.6`, bukan dari README lama.
 
 **Posisi singkat:** secara konsep, plugin ini mirip dengan fitur **Advanced Output** di Resolume Arena: konten disusun di satu canvas, dipotong menjadi beberapa area output, lalu dipetakan ke monitor/projector. Perbedaannya, alur ini disesuaikan penuh dengan OBS — hasil akhir tetap berupa source OBS biasa bernama `Advanced Display - <nama canvas>`, kanvas utama OBS tidak diubah, dan projector dibuka melalui API OBS.
 
@@ -13,7 +13,7 @@ Peta mentalnya:
 - **Homography/mesh** ≈ warp/keystone.
 - **ProjectorManager** ≈ pemetaan output ke monitor.
 
-> Catatan: `buildspec.json` dan `src/plugin-macros.h` saat ini menunjukkan versi `0.3.5`; `build_and_install.ps1` membaca versi langsung dari `buildspec.json`. README lama masih menyebut `v0.0.1` dan OBS 32/33+; klaim tersebut tidak lagi dipakai di sini.
+> Catatan: `buildspec.json` dan `src/plugin-macros.h` saat ini menunjukkan versi `0.3.6`; `build_and_install.ps1` membaca versi langsung dari `buildspec.json`. README lama masih menyebut `v0.0.1` dan OBS 32/33+; klaim tersebut tidak lagi dipakai di sini.
 
 ---
 
@@ -80,15 +80,28 @@ Fokus: merombak Canvas Source **TestCard** agar berfungsi seperti *Test Pattern 
 
 ---
 
+## Perubahan v0.3.6 — Penyempurnaan MSK
+
+Fokus: merapikan penempatan dan pengeditan Output Masking (MSK).
+
+- **MSK pindah ke zona atas**: source Output Masking kini tampil di daftar **Canvas Sources** bersama **Frame** (zona atas), bukan lagi bercampur dengan source input di zona bawah.
+- **Pen Tool diganti nama menjadi Freeform**: label submenu dan pilihan Shape memakai **Freeform**, dengan nama source default `Mask Freeform`.
+- **Panel lebih ringkas**: properti yang tidak dipakai MSK (Subdivision X/Y, Reset Subdivision, dan Flip output) disembunyikan. Yang tampil hanya shape, feather, invert, corner, dan transform quad.
+- **Tambah titik Freeform dengan klik dua kali**: pada mode Edit Point, klik dua kali di dekat garis polygon untuk menyisipkan titik baru di sisi tersebut (maksimal 64 titik). Titik baru tercatat sebagai undo `Add Mask Point`.
+
+---
+
 ## Perubahan v0.3.5 — Output Masking (MSK)
 
 Fokus: **masking output-only** dengan bentuk bebas, tanpa mengganggu Canvas Input.
 
-- **Sumber baru `Output Masking (MSK)`** di panel Sources (submenu *Output Masking (MSK)*): **Rectangle**, **Circle**, dan **Pen Tool**. Source ini hanya memotong **Canvas Output**; di **Canvas Input** tidak muncul sama sekali.
-- **Bentuk & transform**: bentuk didefinisikan di ruang lokal `[0,1]²` lalu dipetakan lewat quad Output milik source, sehingga mendukung **Transform** (pindah/scale/rotate) dan **Edit Point** (tarik corner Rectangle/Circle atau titik Pen satu per satu).
+- **Sumber baru `Output Masking (MSK)`** di panel Sources (submenu *Output Masking (MSK)*): **Rectangle**, **Circle**, dan **Freeform**. Source ini hanya memotong **Canvas Output**; di **Canvas Input** tidak muncul sama sekali. Di daftar Sources, MSK tampil di **zona atas bersama Frame** (bukan di zona input).
+- **Bentuk & transform**: bentuk didefinisikan di ruang lokal `[0,1]²` lalu dipetakan lewat quad Output milik source, sehingga mendukung **Transform** (pindah/scale/rotate) dan **Edit Point** (tarik corner Rectangle/Circle atau titik Freeform satu per satu).
+- **Freeform fleksibel**: pada mode Edit Point, **klik dua kali di dekat garis** polygon untuk menambah titik baru di sisi tersebut (maksimal 64 titik), lalu titik itu bisa langsung digeser.
 - **Invert** dan **Feather** per mask. Feather dihitung dalam piksel Canvas Output lalu dikonversi ke satuan lokal, jadi tetap konsisten saat mask di-scale.
 - **Beberapa mask digabung dengan irisan** (perkalian coverage): area yang bertumpuk tetap terpotong selama salah satu mask menutupinya. Mask baru otomatis diberi margin 10% agar efeknya langsung terlihat.
-- **Undo per langkah**: perubahan shape/feather/invert dan drag titik mask masing-masing tercatat (`Edit Output Mask` / `Move Mask Point`), sehingga satu undo tidak menghapus seluruh masking.
+- **Panel mask ringkas**: properti yang tidak dipakai MSK (Subdivision X/Y, Reset Subdivision, dan Flip output) disembunyikan; yang tersisa hanya shape, feather, invert, corner, dan transform quad.
+- **Undo per langkah**: perubahan shape/feather/invert, penambahan titik (`Add Mask Point`), dan drag titik mask (`Move Mask Point`) masing-masing tercatat, sehingga satu undo tidak menghapus seluruh masking.
 - Mask disimpan melalui serializer (`output_mask`), ikut Export/Import Config.
 - **Feather Frame kini per sisi**: feather hanya melunak pada sisi yang benar-benar ter-mask. Garis putus-putus hijau juga hanya digambar pada sisi yang ter-mask.
 
@@ -157,7 +170,7 @@ Tipe sumber yang terdaftar di `SourceType`:
 | `3` | `Canvas` | Bawah | Virtual Canvas lain (feed Input/Output, v0.3.1) |
 | `4` | `ObsSource` | Bawah | Source OBS berdasarkan nama |
 | `5` | `TestCard` | Bawah | Test pattern generator per-Frame (v0.3.1) |
-| `6` | `OutputMask` | Bawah | Output Masking (MSK): Rectangle/Circle/Pen, hanya Canvas Output (v0.3.5) |
+| `6` | `OutputMask` | Atas (bersama Frame) | Output Masking (MSK): Rectangle/Circle/Freeform, hanya Canvas Output (v0.3.5+) |
 
 Menu **+** pada *Canvas Sources* menyediakan Frame, TestCard, Program Out, submenu **Virtual Canvas** (canvas lain; pilih feed **Canvas Input**/`Canvas Output` di Sources Settings), submenu Scene, submenu Source, dan submenu **Output Masking (MSK)**. Source internal `aeria_advanceddisplay_canvas_source` sengaja disembunyikan dari submenu Source untuk mengurangi risiko recursive loop.
 
@@ -165,14 +178,14 @@ Setiap sumber memiliki:
 
 - **Input transform**: `x`, `y`, `width`, `height`, `crop_left/top/right/bottom`, `rotation`, `flip_h`, `flip_v`, `opacity`; khusus Frame juga `mask_left/top/right/bottom`, `mask_invert`, dan `mask_feather` (v0.3.3+).
 - **Output transform** (terutama untuk Frame): `edit_mode`, `pos_x/y`, `width/height`, `scale_x/y`, `rotation`, `flip_h/v`, 4 corner point, `subdivisionX/Y`, dan `grid_points`.
-- **Output Masking** (`OutputMask`): `shape` (Rectangle/Circle/Pen), `invert`, `feather` (piksel Canvas Output), dan `points` (coordinate lokal 0..1 untuk Pen).
+- **Output Masking** (`OutputMask`): `shape` (Rectangle/Circle/Freeform), `invert`, `feather` (piksel Canvas Output), dan `points` (coordinate lokal 0..1 untuk Freeform).
 - Status `visible` dan `locked`.
 
 ### Tab Canvas Input dan Canvas Output
 
 - **Canvas Input**: menampilkan komposit sumber; frame ditampilkan sebagai area potongan. Handle distribusi, rotasi, crop (non-Frame), masking Alt+drag (Frame), dan snapping tersedia di viewport. Area yang terpotong mask Frame ikut digelapkan sebagai preview.
 - **Canvas Output**: menampilkan hasil pemetaan frame.
-  - **Edit Point**: menarik 4 titik sudut atau titik grid. Untuk **Output Masking (MSK)**, titik yang bisa ditarik adalah corner bentuk Rectangle/Circle atau titik polygon Pen.
+  - **Edit Point**: menarik 4 titik sudut atau titik grid. Untuk **Output Masking (MSK)**, titik yang bisa ditarik adalah corner bentuk Rectangle/Circle atau titik polygon Freeform; klik dua kali di dekat garis Freeform menambah titik baru.
   - **Transform**: bounding box untuk posisi, skala, dan rotasi output. Selection box MSK mengikuti bentuk mask (bukan selalu kotak), dan mask hanya bisa dipilih bila tidak ada Frame di bawah kursor.
   - **Output Masking**: bentuk MSK mengalikan alpha hasil komposit Canvas Output (irisan bila lebih dari satu mask); Canvas Input tidak terpengaruh.
 

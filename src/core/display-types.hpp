@@ -30,7 +30,7 @@ enum class SourceType {
     Canvas = 3,    // Another Virtual Canvas by ID/Name (Lower Zone)
     ObsSource = 4,  // Specific OBS Source by Name (Lower Zone)
     TestCard = 5,    // Procedural Test Card (Lower Zone)
-    OutputMask = 6   // Output-only masking shape (Lower Zone, Canvas Output only)
+    OutputMask = 6   // Output-only masking shape (Upper Zone with Frames, Canvas Output only)
 };
 
 inline bool IsFrameType(SourceType type) {
@@ -294,7 +294,7 @@ struct OutputMaskSettings {
     MaskShape shape = MaskShape::Rectangle;
     bool invert = false;
     float feather = 0.0f; // piksel Canvas Output
-    // Titik polygon untuk Pen, koordinat lokal 0..1.
+    // Titik polygon untuk Freeform (MaskShape::Pen), koordinat lokal 0..1.
     std::vector<Point2D> points;
 
     void ResetPenPoints() {

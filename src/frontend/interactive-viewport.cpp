@@ -20,6 +20,7 @@
 #include <obs-module.h>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -3425,6 +3426,59 @@ void InteractiveViewport::mouseDoubleClickEvent(QMouseEvent* event) {
     if (!canvas || !selSrc || selSrc->locked) return;
     if (DisplayModel::Instance().GetActiveTab() != CanvasViewTab::Output) return;
     if (DisplayModel::Instance().GetEditMode() != OutputEditMode::EditPoint) return;
+
+    // Output Masking (Freeform): double-click di dekat garis polygon menambah
+    // titik baru pada sisi tersebut.
+    if (IsOutputMaskType(selSrc->type)) {
+        if (selSrc->output_mask.shape != MaskShape::Pen) return;
+        const auto& pts = selSrc->output_mask.points;
+        const int n = static_cast<int>(pts.size());
+        if (n < 3 || n >= 64) return;
+
+        QPointF canvasPt = WidgetToCanvas(QPointF(event->pos()));
+        Matrix3x3 invH;
+        if (!HomographySolver::FindInverseHomography(selSrc->output.corners, 1.0f, 1.0f, invH)) return;
+
+        float bestDist2 = std::numeric_limits<float>::max();
+        int bestEdge = -1;
+        QPointF bestProj;
+        for (int i = 0; i < n; ++i) {
+            QPointF a = OutputMaskLocalToCanvas(selSrc->output, pts[i]);
+            QPointF b = OutputMaskLocalToCanvas(selSrc->output, pts[(i + 1) % n]);
+            QPointF ab = b - a;
+            double len2 = ab.x() * ab.x() + ab.y() * ab.y();
+            double t = 0.0;
+            if (len2 > 1e-9) {
+                t = ((canvasPt.x() - a.x()) * ab.x() + (canvasPt.y() - a.y()) * ab.y()) / len2;
+                t = std::clamp(t, 0.0, 1.0);
+            }
+            QPointF proj = a + ab * t;
+            float dx = static_cast<float>(proj.x() - canvasPt.x());
+            float dy = static_cast<float>(proj.y() - canvasPt.y());
+            float d2 = dx * dx + dy * dy;
+            if (d2 < bestDist2) {
+                bestDist2 = d2;
+                bestEdge = i;
+                bestProj = proj;
+            }
+        }
+
+        float hitRadius = 14.0f / std::max(0.1f, zoom_);
+        if (bestEdge < 0 || bestDist2 > hitRadius * hitRadius) return;
+
+        Point2D local = invH.Transform(Point2D(static_cast<float>(bestProj.x()),
+                                               static_cast<float>(bestProj.y())));
+        OutputMaskSettings om = selSrc->output_mask;
+        Point2D inserted(std::clamp(local.x, 0.0f, 1.0f), std::clamp(local.y, 0.0f, 1.0f));
+        om.points.insert(om.points.begin() + bestEdge + 1, inserted);
+
+        DisplayModel::Instance().PushUndoState("Add Mask Point");
+        DisplayModel::Instance().UpdateOutputMaskSettings(canvas->id, selSrc->id, om);
+        SyncRenderState();
+        event->accept();
+        return;
+    }
+
     if (!IsFrameType(selSrc->type)) return;
 
     // Check if double-click landed on a grid mesh point (not a corner pin).
