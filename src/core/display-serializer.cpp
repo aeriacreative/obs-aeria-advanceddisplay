@@ -48,6 +48,13 @@ obs_data_t* DisplaySerializer::SaveToObsData(const DisplayConfig& config) {
             obs_data_set_bool(inData, "flip_h", src.input.flip_h);
             obs_data_set_bool(inData, "flip_v", src.input.flip_v);
             obs_data_set_double(inData, "opacity", src.input.opacity);
+            // Frame masking
+            obs_data_set_double(inData, "mask_left", src.input.mask_left);
+            obs_data_set_double(inData, "mask_top", src.input.mask_top);
+            obs_data_set_double(inData, "mask_right", src.input.mask_right);
+            obs_data_set_double(inData, "mask_bottom", src.input.mask_bottom);
+            obs_data_set_bool(inData, "mask_invert", src.input.mask_invert);
+            obs_data_set_double(inData, "mask_feather", src.input.mask_feather);
             obs_data_set_obj(sData, "input", inData);
 
             // TestCard settings
@@ -195,6 +202,13 @@ bool DisplaySerializer::LoadFromObsData(DisplayConfig& config, obs_data_t* data)
                         cs.input.flip_v = obs_data_get_bool(inData, "flip_v");
                         cs.input.opacity = static_cast<float>(obs_data_get_double(inData, "opacity"));
                         if (cs.input.opacity <= 0.0f) cs.input.opacity = 1.0f;
+                        // Frame masking
+                        cs.input.mask_left = static_cast<float>(obs_data_get_double(inData, "mask_left"));
+                        cs.input.mask_top = static_cast<float>(obs_data_get_double(inData, "mask_top"));
+                        cs.input.mask_right = static_cast<float>(obs_data_get_double(inData, "mask_right"));
+                        cs.input.mask_bottom = static_cast<float>(obs_data_get_double(inData, "mask_bottom"));
+                        cs.input.mask_invert = obs_data_get_bool(inData, "mask_invert");
+                        cs.input.mask_feather = static_cast<float>(obs_data_get_double(inData, "mask_feather"));
                         obs_data_release(inData);
                     }
 

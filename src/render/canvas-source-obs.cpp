@@ -1,6 +1,7 @@
 #include "canvas-source-obs.hpp"
 #include "core/display-model.hpp"
 #include "homography-solver.hpp"
+#include <graphics/vec2.h>
 #include <graphics/vec4.h>
 #include <graphics/matrix4.h>
 #include <obs-frontend-api.h>
@@ -53,6 +54,9 @@ uniform float4 hom_row1;
 uniform float4 hom_row2;
 uniform float4 uv_bounds;
 uniform float opacity;
+uniform float4 mask_rect;
+uniform float2 mask_feather;
+uniform float mask_invert;
 
 sampler_state textureSampler {
 	Filter    = Linear;
@@ -108,7 +112,16 @@ float4 PSWarp(VertDataOut v_in) : TARGET
 	}
 
 	float4 color = image.Sample(textureSampler, uv);
-	color *= opacity;
+	float2 mf = max(mask_feather, float2(1e-5, 1e-5));
+	float aL = smoothstep(mask_rect.x - mf.x, mask_rect.x + mf.x, uv.x);
+	float aR = 1.0 - smoothstep(mask_rect.z - mf.x, mask_rect.z + mf.x, uv.x);
+	float aT = smoothstep(mask_rect.y - mf.y, mask_rect.y + mf.y, uv.y);
+	float aB = 1.0 - smoothstep(mask_rect.w - mf.y, mask_rect.w + mf.y, uv.y);
+	float m = aL * aR * aT * aB;
+	if (mask_invert > 0.5) {
+		m = 1.0 - m;
+	}
+	color *= opacity * m;
 	return color;
 }
 
@@ -126,6 +139,9 @@ technique Draw
 uniform float4x4 ViewProj;
 uniform texture2d image;
 uniform float opacity;
+uniform float4 mask_rect;
+uniform float2 mask_feather;
+uniform float mask_invert;
 
 sampler_state textureSampler {
 	Filter    = Linear;
@@ -157,7 +173,16 @@ float4 PSMesh(VertDataOut v_in) : TARGET
 		return float4(0.0, 0.0, 0.0, 0.0);
 	}
 	float4 color = image.Sample(textureSampler, v_in.uv);
-	color *= opacity;
+	float2 mf = max(mask_feather, float2(1e-5, 1e-5));
+	float aL = smoothstep(mask_rect.x - mf.x, mask_rect.x + mf.x, v_in.uv.x);
+	float aR = 1.0 - smoothstep(mask_rect.z - mf.x, mask_rect.z + mf.x, v_in.uv.x);
+	float aT = smoothstep(mask_rect.y - mf.y, mask_rect.y + mf.y, v_in.uv.y);
+	float aB = 1.0 - smoothstep(mask_rect.w - mf.y, mask_rect.w + mf.y, v_in.uv.y);
+	float m = aL * aR * aT * aB;
+	if (mask_invert > 0.5) {
+		m = 1.0 - m;
+	}
+	color *= opacity * m;
 	return color;
 }
 
@@ -1514,6 +1539,36 @@ technique Draw
             float inH = frame->input.height;
             if (inW <= 0.0f || inH <= 0.0f) continue;
 
+            // Frame masking: hitung area mask dalam UV ruang input. Bila Frame
+            // tidak punya mask, area penuh (0,0,1,1) membuat mask = 1.
+            vec4 maskRect;
+            vec2 maskFeather;
+            float maskInvert = 0.0f;
+            vec4_set(&maskRect, 0.0f, 0.0f, 1.0f, 1.0f);
+            vec2_set(&maskFeather, 0.0f, 0.0f);
+            if (frame->input.HasFrameMask()) {
+                float ml = std::clamp(frame->input.mask_left, 0.0f, std::max(0.0f, inW - 1.0f));
+                float mt = std::clamp(frame->input.mask_top, 0.0f, std::max(0.0f, inH - 1.0f));
+                float mr = std::clamp(frame->input.mask_right, 0.0f, std::max(0.0f, inW - ml - 1.0f));
+                float mb = std::clamp(frame->input.mask_bottom, 0.0f, std::max(0.0f, inH - mt - 1.0f));
+                vec4_set(&maskRect,
+                         (inX + ml) / static_cast<float>(width),
+                         (inY + mt) / static_cast<float>(height),
+                         (inX + inW - mr) / static_cast<float>(width),
+                         (inY + inH - mb) / static_cast<float>(height));
+                float fp = std::max(0.0f, frame->input.mask_feather);
+                vec2_set(&maskFeather, fp / static_cast<float>(width), fp / static_cast<float>(height));
+                maskInvert = frame->input.mask_invert ? 1.0f : 0.0f;
+            }
+            auto applyMask = [&](gs_effect_t* effect) {
+                gs_eparam_t* mp = gs_effect_get_param_by_name(effect, "mask_rect");
+                gs_eparam_t* mfp = gs_effect_get_param_by_name(effect, "mask_feather");
+                gs_eparam_t* mip = gs_effect_get_param_by_name(effect, "mask_invert");
+                if (mp) gs_effect_set_vec4(mp, &maskRect);
+                if (mfp) gs_effect_set_vec2(mfp, &maskFeather);
+                if (mip) gs_effect_set_float(mip, maskInvert);
+            };
+
             // Normalized UV in input texture
             float u0 = inX / static_cast<float>(width);
             float v0 = inY / static_cast<float>(height);
@@ -1541,6 +1596,7 @@ technique Draw
                 gs_eparam_t* opParam = gs_effect_get_param_by_name(effect, "opacity");
                 if (imageParam) gs_effect_set_texture(imageParam, inputTex);
                 if (opParam) gs_effect_set_float(opParam, frame->input.opacity);
+                applyMask(effect);
 
                 while (gs_effect_loop(effect, "Draw")) {
                     gs_render_start(true);
@@ -1632,6 +1688,7 @@ technique Draw
                     if (r2Param) gs_effect_set_vec4(r2Param, &row2);
                     if (uvParam) gs_effect_set_vec4(uvParam, &uvBounds);
                     if (opParam) gs_effect_set_float(opParam, frame->input.opacity);
+                    applyMask(s_homographyEffect);
 
                     while (gs_effect_loop(s_homographyEffect, "Draw")) {
                         gs_render_start(true);

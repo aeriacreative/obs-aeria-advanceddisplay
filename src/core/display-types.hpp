@@ -72,6 +72,21 @@ struct InputTransform {
     bool flip_h = false;
     bool flip_v = false;
     float opacity = 1.0f;
+
+    // --- Frame masking (SourceType::Frame) ---
+    // Masking menyatu dengan Frame: memotong area composite input milik Frame.
+    // Nilai dalam piksel ruang canvas input; feather = lebar tepi lunak (px).
+    float mask_left = 0.0f;
+    float mask_top = 0.0f;
+    float mask_right = 0.0f;
+    float mask_bottom = 0.0f;
+    bool mask_invert = false;
+    float mask_feather = 0.0f;
+
+    bool HasFrameMask() const {
+        return mask_left > 0.05f || mask_top > 0.05f || mask_right > 0.05f ||
+               mask_bottom > 0.05f || mask_invert || mask_feather > 0.05f;
+    }
 };
 
 

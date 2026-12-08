@@ -438,6 +438,23 @@ namespace {
         drawEdge(rect.bottomRight(), rect.bottomLeft(), cropB > 0.5f);
         drawEdge(rect.bottomLeft(), rect.topLeft(), cropL > 0.5f);
 
+        // Frame masking: kotak merah tetap di ukuran asli Frame, sedangkan
+        // batas masking ditandai garis hijau putus-putus yang bergerak ke dalam.
+        if (cropInfo && cropInfo->HasFrameMask() && !locked) {
+            float ml = std::clamp(cropInfo->mask_left, 0.0f, std::max(0.0f, static_cast<float>(rect.width()) - 1.0f));
+            float mt = std::clamp(cropInfo->mask_top, 0.0f, std::max(0.0f, static_cast<float>(rect.height()) - 1.0f));
+            float mr = std::clamp(cropInfo->mask_right, 0.0f, std::max(0.0f, static_cast<float>(rect.width()) - ml - 1.0f));
+            float mb = std::clamp(cropInfo->mask_bottom, 0.0f, std::max(0.0f, static_cast<float>(rect.height()) - mt - 1.0f));
+            QRectF maskRect(rect.left() + ml, rect.top() + mt,
+                            std::max(1.0f, static_cast<float>(rect.width()) - ml - mr),
+                            std::max(1.0f, static_cast<float>(rect.height()) - mt - mb));
+            float maskThick = 1.8f * pxToCanvas;
+            DrawDashedLineGPU(maskRect.topLeft(), maskRect.topRight(), maskThick, dashLen, gapLen, cropGreen, 1.0f);
+            DrawDashedLineGPU(maskRect.topRight(), maskRect.bottomRight(), maskThick, dashLen, gapLen, cropGreen, 1.0f);
+            DrawDashedLineGPU(maskRect.bottomRight(), maskRect.bottomLeft(), maskThick, dashLen, gapLen, cropGreen, 1.0f);
+            DrawDashedLineGPU(maskRect.bottomLeft(), maskRect.topLeft(), maskThick, dashLen, gapLen, cropGreen, 1.0f);
+        }
+
         if (locked || !showHandles) return;
 
         float hs = 7.0f * pxToCanvas;
@@ -1053,7 +1070,7 @@ void InteractiveViewport::RenderOnGraphicsThread(uint32_t cx, uint32_t cy) {
 
         for (auto* frame : selectedFrames) {
             QRectF fr(frame->input.x, frame->input.y, frame->input.width, frame->input.height);
-            DrawObsSelectionBoxGPU(fr, nullptr, frame->locked, false, pxToCanvas,
+            DrawObsSelectionBoxGPU(fr, &frame->input, frame->locked, false, pxToCanvas,
                                    st.selectRed, st.cropGreen, showIndivHandles);
         }
 
@@ -2206,7 +2223,10 @@ void InteractiveViewport::mouseMoveEvent(QMouseEvent* event) {
         if (drag_mode_ == DragMode::MoveSource) undoLabel = isMultiDrag ? "Move Sources" : "Move Source";
         else if (drag_mode_ == DragMode::MovePoints) undoLabel = (active_pin_index_ >= 0) ? "Move Corner Pin" : "Move Mesh Point";
         else if (active_handle_ == HandleType::Rotate) undoLabel = "Rotate Source";
-        else if (event->modifiers() & Qt::AltModifier) undoLabel = "Crop Source";
+        else if (event->modifiers() & Qt::AltModifier) {
+            auto* undoFrame = DisplayModel::Instance().GetSelectedSource();
+            undoLabel = (undoFrame && IsFrameType(undoFrame->type)) ? "Mask Frame" : "Crop Source";
+        }
         DisplayModel::Instance().PushUndoState(undoLabel);
         drag_undo_pushed_ = true;
     }
@@ -2568,7 +2588,8 @@ void InteractiveViewport::mouseMoveEvent(QMouseEvent* event) {
             float dTop = hasT ? static_cast<float>(ld.y()) : 0.0f;
             float dBottom = hasB ? static_cast<float>(ld.y()) : 0.0f;
 
-            if (snapActive && std::fabs(orig_input_.rotation) < 0.01f) {
+            if (snapActive && std::fabs(orig_input_.rotation) < 0.01f &&
+                !(altDown && IsFrameType(selSrc->type))) {
                 float lineX = 0.0f, lineY = 0.0f, ds = 0.0f;
                 if (hasL && FindBestSnapDelta({orig_input_.x + dLeft}, snapTargets.x, snapThresh, ds, lineX)) {
                     dLeft += ds;
@@ -2628,6 +2649,26 @@ void InteractiveViewport::mouseMoveEvent(QMouseEvent* event) {
                 updated.crop_top = cropT;
                 updated.crop_right = cropR;
                 updated.crop_bottom = cropB;
+            } else if (altDown && IsFrameType(selSrc->type)) {
+                // Alt + drag pada Frame mengatur masking (crop di dalam Frame),
+                // bukan mengubah ukuran Frame. Kotak merah tetap di ukuran asli.
+                float leftEdge = orig_input_.mask_left;
+                float rightEdge = origW - orig_input_.mask_right;
+                float topEdge = orig_input_.mask_top;
+                float bottomEdge = origH - orig_input_.mask_bottom;
+
+                if (hasL) leftEdge = std::clamp(leftEdge + dLeft, 0.0f, std::max(0.0f, rightEdge - 1.0f));
+                if (hasR) rightEdge = std::clamp(rightEdge + dRight, std::min(origW, leftEdge + 1.0f), origW);
+                if (hasT) topEdge = std::clamp(topEdge + dTop, 0.0f, std::max(0.0f, bottomEdge - 1.0f));
+                if (hasB) bottomEdge = std::clamp(bottomEdge + dBottom, std::min(origH, topEdge + 1.0f), origH);
+
+                updated.mask_left = leftEdge;
+                updated.mask_right = std::max(0.0f, origW - rightEdge);
+                updated.mask_top = topEdge;
+                updated.mask_bottom = std::max(0.0f, origH - bottomEdge);
+
+                // Netralkan delta agar blok geometri di bawah tidak mengubah Frame.
+                dLeft = dRight = dTop = dBottom = 0.0f;
             } else if (IsCornerHandle(static_cast<int>(active_handle_)) && !shiftDown) {
                 float rawW = origW + dRight - dLeft;
                 float rawH = origH + dBottom - dTop;

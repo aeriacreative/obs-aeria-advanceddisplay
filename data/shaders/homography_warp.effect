@@ -5,6 +5,9 @@ uniform float4 hom_row1;
 uniform float4 hom_row2;
 uniform float4 uv_bounds;
 uniform float opacity;
+uniform float4 mask_rect;
+uniform float2 mask_feather;
+uniform float mask_invert;
 
 sampler_state textureSampler {
 	Filter    = Linear;
@@ -60,7 +63,16 @@ float4 PSWarp(VertDataOut v_in) : TARGET
 	}
 
 	float4 color = image.Sample(textureSampler, uv);
-	color *= opacity;
+	float2 mf = max(mask_feather, float2(1e-5, 1e-5));
+	float aL = smoothstep(mask_rect.x - mf.x, mask_rect.x + mf.x, uv.x);
+	float aR = 1.0 - smoothstep(mask_rect.z - mf.x, mask_rect.z + mf.x, uv.x);
+	float aT = smoothstep(mask_rect.y - mf.y, mask_rect.y + mf.y, uv.y);
+	float aB = 1.0 - smoothstep(mask_rect.w - mf.y, mask_rect.w + mf.y, uv.y);
+	float m = aL * aR * aT * aB;
+	if (mask_invert > 0.5) {
+		m = 1.0 - m;
+	}
+	color *= opacity * m;
 	return color;
 }
 

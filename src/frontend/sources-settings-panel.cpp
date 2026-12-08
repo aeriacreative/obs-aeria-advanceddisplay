@@ -167,7 +167,65 @@ void SourcesSettingsPanel::SetupInputPage() {
     crfGrid->setRowStretch(6, 1);
 
     grid->addWidget(cropRotFlipWidget_, 5, 0, 1, 2);
-    grid->setRowStretch(6, 1);
+
+    // --- Frame Masking: hanya tampil untuk Frame source ---
+    frameMaskWidget_ = new QWidget(inputPage_);
+    auto* fmGrid = new QGridLayout(frameMaskWidget_);
+    fmGrid->setContentsMargins(0, 0, 0, 0);
+    fmGrid->setHorizontalSpacing(6);
+    fmGrid->setVerticalSpacing(6);
+    fmGrid->setColumnStretch(1, 1);
+    fmGrid->setColumnStretch(3, 1);
+
+    auto addMaskSpin = [&](int row, int col, const QString& label, QDoubleSpinBox*& sp, double maxVal) {
+        auto* lbl = new QLabel(label, frameMaskWidget_);
+        lbl->setMinimumWidth(70);
+        fmGrid->addWidget(lbl, row, col);
+        sp = CreateCoordSpinBox(frameMaskWidget_, 0.0, maxVal);
+        connect(sp, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, &SourcesSettingsPanel::OnInputValuesChanged);
+        fmGrid->addWidget(sp, row, col + 1);
+    };
+
+    auto* lblMaskHeader = new QLabel("Masking (Frame):", frameMaskWidget_);
+    fmGrid->addWidget(lblMaskHeader, 0, 0, 1, 4);
+
+    addMaskSpin(1, 0, "Left:", spinMaskLeft_, 20000.0);
+    addMaskSpin(1, 2, "Top:", spinMaskTop_, 20000.0);
+    addMaskSpin(2, 0, "Right:", spinMaskRight_, 20000.0);
+    addMaskSpin(2, 2, "Bottom:", spinMaskBottom_, 20000.0);
+
+    auto* lblFeather = new QLabel("Feather:", frameMaskWidget_);
+    lblFeather->setMinimumWidth(70);
+    fmGrid->addWidget(lblFeather, 3, 0);
+    spinMaskFeather_ = CreateCoordSpinBox(frameMaskWidget_, 0.0, 2000.0);
+    connect(spinMaskFeather_, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, &SourcesSettingsPanel::OnInputValuesChanged);
+    fmGrid->addWidget(spinMaskFeather_, 3, 1);
+
+    chkMaskInvert_ = new QCheckBox("Invert Mask", frameMaskWidget_);
+    connect(chkMaskInvert_, &QCheckBox::toggled, this, &SourcesSettingsPanel::OnInputValuesChanged);
+    fmGrid->addWidget(chkMaskInvert_, 3, 2, 1, 2);
+
+    btnMaskReset_ = new QPushButton("Reset Mask", frameMaskWidget_);
+    btnMaskReset_->setFixedHeight(24);
+    btnMaskReset_->setCursor(Qt::PointingHandCursor);
+    connect(btnMaskReset_, &QPushButton::clicked, this, [this]() {
+        if (updating_) return;
+        updating_ = true;
+        spinMaskLeft_->setValue(0.0);
+        spinMaskTop_->setValue(0.0);
+        spinMaskRight_->setValue(0.0);
+        spinMaskBottom_->setValue(0.0);
+        spinMaskFeather_->setValue(0.0);
+        chkMaskInvert_->setChecked(false);
+        updating_ = false;
+        OnInputValuesChanged();
+    });
+    fmGrid->addWidget(btnMaskReset_, 4, 0, 1, 4);
+
+    frameMaskWidget_->setVisible(false);
+    grid->addWidget(frameMaskWidget_, 6, 0, 1, 2);
+
+    grid->setRowStretch(7, 1);
 
     stackWidget_->addWidget(inputPage_);
 }
@@ -531,6 +589,17 @@ void SourcesSettingsPanel::RefreshPanel() {
     // Tampilkan/sembunyikan grup Crop-Rotation-Flip berdasarkan tipe source
     bool isFrame = IsFrameType(src->type);
     cropRotFlipWidget_->setVisible(!isFrame && !isTestCard);
+    if (frameMaskWidget_) {
+        frameMaskWidget_->setVisible(isFrame);
+        if (isFrame) {
+            spinMaskLeft_->setValue(src->input.mask_left);
+            spinMaskTop_->setValue(src->input.mask_top);
+            spinMaskRight_->setValue(src->input.mask_right);
+            spinMaskBottom_->setValue(src->input.mask_bottom);
+            spinMaskFeather_->setValue(src->input.mask_feather);
+            chkMaskInvert_->setChecked(src->input.mask_invert);
+        }
+    }
     if (canvasFeedWidget_) {
         bool isCanvasSource = (src->type == SourceType::Canvas);
         canvasFeedWidget_->setVisible(isCanvasSource);
@@ -612,6 +681,14 @@ void SourcesSettingsPanel::OnInputValuesChanged() {
         in.rotation    = static_cast<float>(spinInRotation_->value());
         in.flip_h      = btnFlipH_->isChecked();
         in.flip_v      = btnFlipV_->isChecked();
+    } else {
+        // Frame masking
+        in.mask_left   = static_cast<float>(spinMaskLeft_->value());
+        in.mask_top    = static_cast<float>(spinMaskTop_->value());
+        in.mask_right  = static_cast<float>(spinMaskRight_->value());
+        in.mask_bottom = static_cast<float>(spinMaskBottom_->value());
+        in.mask_feather = static_cast<float>(spinMaskFeather_->value());
+        in.mask_invert = chkMaskInvert_->isChecked();
     }
 
     DisplayModel::Instance().UpdateSourceInput(canvas->id, src->id, in);

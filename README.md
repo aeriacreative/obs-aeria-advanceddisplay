@@ -1,6 +1,6 @@
 # Aeria Advanced Display untuk OBS Studio
 
-Plugin OBS untuk membuat **Virtual Canvas**, menyusun sumber secara berlapis, lalu memetakan hasilnya ke layer output/frame dengan *warping*, *mesh subdivision*, dan projector multi-monitor. Dokumentasi ini disusun ulang dari source code aktual pada working tree `v0.3.0`, bukan dari README lama.
+Plugin OBS untuk membuat **Virtual Canvas**, menyusun sumber secara berlapis, lalu memetakan hasilnya ke layer output/frame dengan *warping*, *mesh subdivision*, *frame masking*, dan projector multi-monitor. Dokumentasi ini disusun ulang dari source code aktual pada working tree `v0.3.3`, bukan dari README lama.
 
 **Posisi singkat:** secara konsep, plugin ini mirip dengan fitur **Advanced Output** di Resolume Arena: konten disusun di satu canvas, dipotong menjadi beberapa area output, lalu dipetakan ke monitor/projector. Perbedaannya, alur ini disesuaikan penuh dengan OBS — hasil akhir tetap berupa source OBS biasa bernama `Advanced Display - <nama canvas>`, kanvas utama OBS tidak diubah, dan projector dibuka melalui API OBS.
 
@@ -13,7 +13,7 @@ Peta mentalnya:
 - **Homography/mesh** ≈ warp/keystone.
 - **ProjectorManager** ≈ pemetaan output ke monitor.
 
-> Catatan: `buildspec.json` dan `src/plugin-macros.h` saat ini menunjukkan versi `0.3.0`; `build_and_install.ps1` membaca versi langsung dari `buildspec.json`. README lama masih menyebut `v0.0.1` dan OBS 32/33+; klaim tersebut tidak lagi dipakai di sini.
+> Catatan: `buildspec.json` dan `src/plugin-macros.h` saat ini menunjukkan versi `0.3.3`; `build_and_install.ps1` membaca versi langsung dari `buildspec.json`. README lama masih menyebut `v0.0.1` dan OBS 32/33+; klaim tersebut tidak lagi dipakai di sini.
 
 ---
 
@@ -80,6 +80,19 @@ Fokus: merombak Canvas Source **TestCard** agar berfungsi seperti *Test Pattern 
 
 ---
 
+## Perubahan v0.3.3 — Frame Masking
+
+Fokus: **masking per-Frame** yang menyatu dengan Frame dan ikut ter-warp ke Canvas Output.
+
+- **Field baru di halaman Input Frame**: `Mask Left`, `Mask Top`, `Mask Right`, `Mask Bottom`, `Feather`, dan `Invert Mask`. Nilai inset dalam piksel ruang Canvas Input; `Reset Mask` mengembalikan semuanya ke 0.
+- **Masking bekerja di Canvas Input lebih dulu**: komposit input di-render ulang ke tekstur ber-alpha mask untuk area Frame (`frame_mask.effect`), lalu tekstur itu yang di-warp oleh homografi/mesh ke Canvas Output. Karena itu output selalu mengikuti mask, rotasi, flip, dan subdivision Frame.
+- **Feather** membuat tepi mask melunak (gradient alpha selebar nilai Feather); **Invert Mask** membalik area transparan/terlihat di dalam Frame.
+- **Interaksi Alt + drag** pada handle tepi Frame mengatur masking seperti crop: kotak merah seleksi tetap di ukuran asli Frame, sedangkan garis hijau putus-putus bergerak ke dalam sebagai penanda batas mask. Label undo menjadi `Mask Frame`.
+- Mask disimpan per Frame melalui serializer (`input.mask_*`), sehingga ikut Export/Import Config.
+- Masking hanya tersedia untuk tipe **Frame**; tipe sumber lain memakai crop biasa.
+
+---
+
 ## Perubahan v0.3.2 — Perbaikan Virtual Canvas (Canvas Output)
 
 - **Feed `Canvas Output` tidak lagi blank.** Sebelumnya feed output dirender lewat obs source canvas internal; bila canvas sumber tidak berada di scene, hasilnya kosong. Sekarang composite output (input + frame yang sudah di-warp) dirender langsung ke tekstur milik plugin (`RenderCanvasOutputFeedTexture`) lalu ditempel ke rect sumber. Feed `Canvas Input` tetap seperti sebelumnya.
@@ -125,13 +138,13 @@ Menu **+** pada *Canvas Sources* menyediakan Frame, TestCard, Program Out, subme
 
 Setiap sumber memiliki:
 
-- **Input transform**: `x`, `y`, `width`, `height`, `crop_left/top/right/bottom`, `rotation`, `flip_h`, `flip_v`, `opacity`.
+- **Input transform**: `x`, `y`, `width`, `height`, `crop_left/top/right/bottom`, `rotation`, `flip_h`, `flip_v`, `opacity`; khusus Frame juga `mask_left/top/right/bottom`, `mask_invert`, dan `mask_feather` (v0.3.3).
 - **Output transform** (terutama untuk Frame): `edit_mode`, `pos_x/y`, `width/height`, `scale_x/y`, `rotation`, `flip_h/v`, 4 corner point, `subdivisionX/Y`, dan `grid_points`.
 - Status `visible` dan `locked`.
 
 ### Tab Canvas Input dan Canvas Output
 
-- **Canvas Input**: menampilkan komposit sumber; frame ditampilkan sebagai area potongan. Handle distribusi, rotasi, crop, dan snapping tersedia di viewport.
+- **Canvas Input**: menampilkan komposit sumber; frame ditampilkan sebagai area potongan. Handle distribusi, rotasi, crop (non-Frame), masking Alt+drag (Frame), dan snapping tersedia di viewport.
 - **Canvas Output**: menampilkan hasil pemetaan frame.
   - **Edit Point**: menarik 4 titik sudut atau titik grid.
   - **Transform**: bounding box untuk posisi, skala, dan rotasi output.
@@ -288,8 +301,8 @@ Skrip melakukan:
 
 Versi ZIP yang dihasilkan working tree ini:
 
-- `aeria-advanceddisplay-v0.3.0-windows-x64.zip`
-- `aeria-advanceddisplay-v0.3.0-programdata-x64.zip`
+- `aeria-advanceddisplay-v0.3.3-windows-x64.zip`
+- `aeria-advanceddisplay-v0.3.3-programdata-x64.zip`
 
 ### Path instalasi
 
@@ -400,7 +413,7 @@ Catatan schema:
 1. `CanvasSourceVideoRender` mengambil snapshot canvas dan memasang guard siklus.
 2. `RenderCanvasWithTexRender` membuat render target offscreen.
 3. Zona input dirender ke tekstur komposit. Crop memakai tekstur crop sementara per kedalaman; rotasi/flip memakai matriks OBS.
-4. Zona Frame mengambil UV dari `input.x/y/width/height`, lalu:
+4. Zona Frame mengambil UV dari `input.x/y/width/height`. Bila Frame punya masking (`HasFrameMask()`), komposit input di-render ulang ke tekstur ber-alpha mask lewat `frame_mask.effect` (inset + feather + invert), lalu tekstur itu yang di-warp. Kemudian:
    - subdivision `1x1` → inverse homography + `homography_warp.effect`;
    - subdivision `>1` → grid mesh + `mesh_warp.effect`;
    - tidak ada Frame → komposit langsung digambar penuh.

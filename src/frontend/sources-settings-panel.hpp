@@ -59,6 +59,16 @@ private:
     QPushButton* btnFlipH_ = nullptr;
     QPushButton* btnFlipV_ = nullptr;
 
+    // Frame Masking (SourceType::Frame)
+    QWidget* frameMaskWidget_ = nullptr;
+    QDoubleSpinBox* spinMaskLeft_ = nullptr;
+    QDoubleSpinBox* spinMaskTop_ = nullptr;
+    QDoubleSpinBox* spinMaskRight_ = nullptr;
+    QDoubleSpinBox* spinMaskBottom_ = nullptr;
+    QDoubleSpinBox* spinMaskFeather_ = nullptr;
+    QCheckBox* chkMaskInvert_ = nullptr;
+    QPushButton* btnMaskReset_ = nullptr;
+
     // Output Page Controls
     QWidget* outputPage_ = nullptr;
     QPushButton* btnModeEditPoint_ = nullptr;
