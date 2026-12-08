@@ -34,6 +34,7 @@ private slots:
     void OnResetSubdivision();
     void OnOutputFlipChanged();
     void OnTestCardChanged();
+    void OnOutputMaskChanged();
 
 private:
     void SetupUI();
@@ -80,6 +81,14 @@ private:
     QWidget* outputPage_ = nullptr;
     QPushButton* btnModeEditPoint_ = nullptr;
     QPushButton* btnModeTransform_ = nullptr;
+
+    // Output Masking (SourceType::OutputMask)
+    QWidget* outputMaskWidget_ = nullptr;
+    QComboBox* cbMaskShape_ = nullptr;
+    QDoubleSpinBox* spinOutMaskFeather_ = nullptr;
+    QSlider* sliderOutMaskFeather_ = nullptr;
+    QCheckBox* chkOutMaskInvert_ = nullptr;
+    QPushButton* btnOutMaskResetShape_ = nullptr;
     QSpinBox* spinSubdivX_ = nullptr;      // columns
     QSpinBox* spinSubdivY_ = nullptr;      // rows
     QPushButton* btnResetWarp_ = nullptr;

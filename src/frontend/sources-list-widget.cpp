@@ -87,6 +87,7 @@ QString SourceTypeBadgeText(SourceType type) {
     case SourceType::Canvas:     return "CVS";
     case SourceType::ObsSource:  return "SRC";
     case SourceType::TestCard:  return "TCR";
+    case SourceType::OutputMask: return "MSK";
     }
     return "SRC";
 }
@@ -269,19 +270,19 @@ void SourcesListWidget::RefreshList() {
             item, CreateSourceRowWidget(framesList_, canvas->id, *f, true, QString::fromStdString(f->name)));
     }
 
-    // Populate Inputs (Lower Zone)
-    auto inputs = canvas->GetInputSources();
-    for (size_t i = 0; i < inputs.size(); ++i) {
-        auto* in = inputs[i];
-        QString label = QString::fromStdString(in->name);
-        if (in->type != SourceType::Canvas && !in->target_name.empty() && in->target_name != in->name) {
-            label += " (" + QString::fromStdString(in->target_name) + ")";
+    // Populate Inputs (Lower Zone). Output Masking juga tinggal di sini agar
+    // bisa dipilih/diedit, meskipun tidak ikut komposit Canvas Input.
+    for (auto& in : canvas->sources) {
+        if (IsFrameType(in.type)) continue;
+        QString label = QString::fromStdString(in.name);
+        if (in.type != SourceType::Canvas && !in.target_name.empty() && in.target_name != in.name) {
+            label += " (" + QString::fromStdString(in.target_name) + ")";
         }
         auto* item = new QListWidgetItem(inputsList_);
-        item->setData(Qt::UserRole, QString::fromStdString(in->id));
+        item->setData(Qt::UserRole, QString::fromStdString(in.id));
         item->setSizeHint(QSize(0, 28));
         inputsList_->setItemWidget(
-            item, CreateSourceRowWidget(inputsList_, canvas->id, *in, false, label));
+            item, CreateSourceRowWidget(inputsList_, canvas->id, in, false, label));
     }
 
     SyncListsFromModel(framesList_, inputsList_);
@@ -323,6 +324,40 @@ void SourcesListWidget::PopulateAddMenu(QMenu* menu) {
     // 1. Frame
     menu->addAction("Frame (Output Slice)", [this, cid = canvas->id]() {
         DisplayModel::Instance().AddSource(cid, SourceType::Frame);
+    });
+
+    // 1a. Output Masking (MSK) — hanya memotong Canvas Output.
+    auto* maskSub = menu->addMenu("Output Masking (MSK)");
+    maskSub->addAction("Rectangle", [this, cid = canvas->id]() {
+        std::string id = DisplayModel::Instance().AddSource(cid, SourceType::OutputMask, "Mask Rect");
+        auto* c = DisplayModel::Instance().GetCanvasById(cid);
+        auto* s = c ? DisplayModel::Instance().GetSourceById(cid, id) : nullptr;
+        if (s) {
+            OutputMaskSettings om = s->output_mask;
+            om.shape = MaskShape::Rectangle;
+            DisplayModel::Instance().UpdateOutputMaskSettings(cid, id, om);
+        }
+    });
+    maskSub->addAction("Circle", [this, cid = canvas->id]() {
+        std::string id = DisplayModel::Instance().AddSource(cid, SourceType::OutputMask, "Mask Circle");
+        auto* c = DisplayModel::Instance().GetCanvasById(cid);
+        auto* s = c ? DisplayModel::Instance().GetSourceById(cid, id) : nullptr;
+        if (s) {
+            OutputMaskSettings om = s->output_mask;
+            om.shape = MaskShape::Circle;
+            DisplayModel::Instance().UpdateOutputMaskSettings(cid, id, om);
+        }
+    });
+    maskSub->addAction("Pen Tool", [this, cid = canvas->id]() {
+        std::string id = DisplayModel::Instance().AddSource(cid, SourceType::OutputMask, "Mask Pen");
+        auto* c = DisplayModel::Instance().GetCanvasById(cid);
+        auto* s = c ? DisplayModel::Instance().GetSourceById(cid, id) : nullptr;
+        if (s) {
+            OutputMaskSettings om = s->output_mask;
+            om.shape = MaskShape::Pen;
+            om.ResetPenPoints();
+            DisplayModel::Instance().UpdateOutputMaskSettings(cid, id, om);
+        }
     });
 
     menu->addSeparator();

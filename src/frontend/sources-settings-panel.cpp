@@ -281,6 +281,78 @@ void SourcesSettingsPanel::SetupOutputPage() {
     modeLayout->addWidget(btnModeTransform_);
     layout->addWidget(modeBox);
 
+    // --- Output Masking (hanya untuk SourceType::OutputMask) ---
+    outputMaskWidget_ = new QWidget(outputPage_);
+    auto* omGrid = new QGridLayout(outputMaskWidget_);
+    omGrid->setContentsMargins(0, 0, 0, 0);
+    omGrid->setHorizontalSpacing(6);
+    omGrid->setVerticalSpacing(6);
+    omGrid->setColumnStretch(1, 1);
+
+    auto* lblMaskTitle = new QLabel("Output Masking (MSK):", outputMaskWidget_);
+    omGrid->addWidget(lblMaskTitle, 0, 0, 1, 2);
+
+    auto* lblShape = new QLabel("Shape:", outputMaskWidget_);
+    lblShape->setMinimumWidth(70);
+    omGrid->addWidget(lblShape, 1, 0);
+    cbMaskShape_ = new QComboBox(outputMaskWidget_);
+    cbMaskShape_->addItem("Rectangle");
+    cbMaskShape_->addItem("Circle");
+    cbMaskShape_->addItem("Pen Tool");
+    cbMaskShape_->setFixedHeight(24);
+    omGrid->addWidget(cbMaskShape_, 1, 1);
+    connect(cbMaskShape_, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, &SourcesSettingsPanel::OnOutputMaskChanged);
+
+    auto* lblMFeather = new QLabel("Feather:", outputMaskWidget_);
+    lblMFeather->setMinimumWidth(70);
+    omGrid->addWidget(lblMFeather, 2, 0);
+    spinOutMaskFeather_ = CreateCoordSpinBox(outputMaskWidget_, 0.0, 2000.0);
+    connect(spinOutMaskFeather_, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [this](double v) {
+        if (sliderOutMaskFeather_) {
+            QSignalBlocker blocker(sliderOutMaskFeather_);
+            sliderOutMaskFeather_->setValue(static_cast<int>(std::lround(v)));
+        }
+        OnOutputMaskChanged();
+    });
+    omGrid->addWidget(spinOutMaskFeather_, 2, 1);
+
+    sliderOutMaskFeather_ = new QSlider(Qt::Horizontal, outputMaskWidget_);
+    sliderOutMaskFeather_->setRange(0, 500);
+    sliderOutMaskFeather_->setSingleStep(1);
+    sliderOutMaskFeather_->setPageStep(10);
+    sliderOutMaskFeather_->setFixedHeight(24);
+    sliderOutMaskFeather_->setCursor(Qt::PointingHandCursor);
+    connect(sliderOutMaskFeather_, &QSlider::valueChanged, this, [this](int v) {
+        if (updating_ || !spinOutMaskFeather_) return;
+        spinOutMaskFeather_->setValue(static_cast<double>(v));
+    });
+    omGrid->addWidget(sliderOutMaskFeather_, 3, 0, 1, 2);
+
+    chkOutMaskInvert_ = new QCheckBox("Invert Mask", outputMaskWidget_);
+    connect(chkOutMaskInvert_, &QCheckBox::toggled, this, &SourcesSettingsPanel::OnOutputMaskChanged);
+    omGrid->addWidget(chkOutMaskInvert_, 4, 0, 1, 2);
+
+    btnOutMaskResetShape_ = new QPushButton("Reset Mask", outputMaskWidget_);
+    btnOutMaskResetShape_->setFixedHeight(24);
+    btnOutMaskResetShape_->setCursor(Qt::PointingHandCursor);
+    connect(btnOutMaskResetShape_, &QPushButton::clicked, this, [this]() {
+        if (updating_) return;
+        updating_ = true;
+        spinOutMaskFeather_->setValue(0.0);
+        if (sliderOutMaskFeather_) {
+            QSignalBlocker blocker(sliderOutMaskFeather_);
+            sliderOutMaskFeather_->setValue(0);
+        }
+        chkOutMaskInvert_->setChecked(false);
+        updating_ = false;
+        OnOutputMaskChanged();
+    });
+    omGrid->addWidget(btnOutMaskResetShape_, 5, 0, 1, 2);
+
+    outputMaskWidget_->setVisible(false);
+    layout->addWidget(outputMaskWidget_);
+
     // Subdivision X/Y — direct spinboxes (no dropdown)
     auto* subGridBox = new QWidget(outputPage_);
     auto* subGridLayout = new QGridLayout(subGridBox);
@@ -560,6 +632,41 @@ void SourcesSettingsPanel::OnTestCardChanged() {
     auto* canvas = DisplayModel::Instance().GetActiveCanvas();
     if (canvas) DisplayModel::Instance().UpdateTestCardSettings(canvas->id, src->id, tc);
 }
+
+void SourcesSettingsPanel::OnOutputMaskChanged() {
+    if (updating_) return;
+    auto* src = DisplayModel::Instance().GetSelectedSource();
+    auto* canvas = DisplayModel::Instance().GetActiveCanvas();
+    if (!src || !canvas || src->locked || !IsOutputMaskType(src->type)) return;
+
+    OutputMaskSettings om = src->output_mask;
+    MaskShape newShape = static_cast<MaskShape>(std::clamp(cbMaskShape_->currentIndex(), 0, 2));
+    om.shape = newShape;
+    om.feather = static_cast<float>(spinOutMaskFeather_->value());
+    om.invert = chkOutMaskInvert_->isChecked();
+    if (om.shape == MaskShape::Pen && om.points.size() < 3) om.ResetPenPoints();
+
+    bool changed = (om.shape != src->output_mask.shape) ||
+                   std::fabs(om.feather - src->output_mask.feather) > 0.01f ||
+                   (om.invert != src->output_mask.invert);
+    if (!changed) {
+        DisplayModel::Instance().UpdateOutputMaskSettings(canvas->id, src->id, om);
+        return;
+    }
+
+    // Undo burst: perubahan shape/feather/invert beruntun digabung menjadi satu
+    // entri supaya satu undo tidak menghapus seluruh pengaturan mask.
+    const QString key = "om:" + QString::fromStdString(src->id);
+    bool newBurst = (maskUndoTarget_ != key) || !maskEditTimer_.isValid() || maskEditTimer_.elapsed() > 600;
+    if (newBurst) {
+        DisplayModel::Instance().PushUndoState("Edit Output Mask");
+        maskUndoTarget_ = key;
+    }
+    maskEditTimer_.restart();
+
+    DisplayModel::Instance().UpdateOutputMaskSettings(canvas->id, src->id, om);
+}
+
 void SourcesSettingsPanel::RefreshPanel() {
     updating_ = true;
     auto* src = DisplayModel::Instance().GetSelectedSource();
@@ -588,10 +695,16 @@ void SourcesSettingsPanel::RefreshPanel() {
     CanvasViewTab activeTab = DisplayModel::Instance().GetActiveTab();
     bool isInput = (activeTab == CanvasViewTab::Input);
     bool isTestCard = IsTestCardType(src->type);
-    inputPage_->setSizePolicy(QSizePolicy::Preferred, (isInput && !isTestCard) ? QSizePolicy::Preferred : QSizePolicy::Ignored);
-    outputPage_->setSizePolicy(QSizePolicy::Preferred, (!isInput && !isTestCard) ? QSizePolicy::Preferred : QSizePolicy::Ignored);
+    bool isOutMask = IsOutputMaskType(src->type);
+    // Output Masking hanya punya halaman Output (shape + quad transform),
+    // jadi tetap tampilkan halaman itu walau tab Input aktif.
+    bool showInputPage = isInput && !isTestCard && !isOutMask;
+    inputPage_->setSizePolicy(QSizePolicy::Preferred, showInputPage ? QSizePolicy::Preferred : QSizePolicy::Ignored);
+    outputPage_->setSizePolicy(QSizePolicy::Preferred, (!showInputPage || isOutMask) ? QSizePolicy::Preferred : QSizePolicy::Ignored);
     if (isTestCard) {
         stackWidget_->setCurrentIndex(2);
+    } else if (isOutMask) {
+        stackWidget_->setCurrentIndex(1);
     } else {
         stackWidget_->setCurrentIndex(isInput ? 0 : 1);
     }
@@ -608,7 +721,7 @@ void SourcesSettingsPanel::RefreshPanel() {
 
     // Tampilkan/sembunyikan grup Crop-Rotation-Flip berdasarkan tipe source
     bool isFrame = IsFrameType(src->type);
-    cropRotFlipWidget_->setVisible(!isFrame && !isTestCard);
+    cropRotFlipWidget_->setVisible(!isFrame && !isTestCard && !isOutMask);
     if (frameMaskWidget_) {
         frameMaskWidget_->setVisible(isFrame);
         if (isFrame) {
@@ -629,6 +742,19 @@ void SourcesSettingsPanel::RefreshPanel() {
         canvasFeedWidget_->setVisible(isCanvasSource);
         if (isCanvasSource) {
             cbCanvasFeed_->setCurrentIndex(src->canvas_feed == CanvasFeed::Output ? 1 : 0);
+        }
+    }
+    if (outputMaskWidget_) {
+        outputMaskWidget_->setVisible(isOutMask);
+        if (isOutMask) {
+            int shapeIdx = static_cast<int>(src->output_mask.shape);
+            cbMaskShape_->setCurrentIndex(std::clamp(shapeIdx, 0, 2));
+            spinOutMaskFeather_->setValue(src->output_mask.feather);
+            if (sliderOutMaskFeather_) {
+                QSignalBlocker blocker(sliderOutMaskFeather_);
+                sliderOutMaskFeather_->setValue(static_cast<int>(std::lround(src->output_mask.feather)));
+            }
+            chkOutMaskInvert_->setChecked(src->output_mask.invert);
         }
     }
     if (!isFrame) {

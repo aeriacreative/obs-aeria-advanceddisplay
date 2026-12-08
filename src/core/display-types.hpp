@@ -29,7 +29,8 @@ enum class SourceType {
     Scene = 2,     // OBS Scene by Name (Lower Zone)
     Canvas = 3,    // Another Virtual Canvas by ID/Name (Lower Zone)
     ObsSource = 4,  // Specific OBS Source by Name (Lower Zone)
-    TestCard = 5     // Procedural Test Card (Lower Zone)
+    TestCard = 5,    // Procedural Test Card (Lower Zone)
+    OutputMask = 6   // Output-only masking shape (Lower Zone, Canvas Output only)
 };
 
 inline bool IsFrameType(SourceType type) {
@@ -37,6 +38,13 @@ inline bool IsFrameType(SourceType type) {
 }
 inline bool IsTestCardType(SourceType type) {
     return type == SourceType::TestCard;
+}
+inline bool IsOutputMaskType(SourceType type) {
+    return type == SourceType::OutputMask;
+}
+// Tipe yang memakai OutputTransform (posisi/quad di ruang Canvas Output).
+inline bool IsOutputTransformType(SourceType type) {
+    return IsFrameType(type) || IsOutputMaskType(type);
 }
 
 // CanvasFeed: sumber gambar dari Virtual Canvas lain (SourceType::Canvas).
@@ -273,6 +281,38 @@ struct OutputTransform {
     }
 };
 
+// Bentuk sumber Output Masking (SourceType::OutputMask).
+enum class MaskShape {
+    Rectangle = 0,
+    Circle = 1,
+    Pen = 2
+};
+
+// Pengaturan Output Masking. Bentuk didefinisikan dalam ruang lokal [0,1]^2
+// lalu dipetakan ke Canvas Output memakai quad OutputTransform milik source.
+struct OutputMaskSettings {
+    MaskShape shape = MaskShape::Rectangle;
+    bool invert = false;
+    float feather = 0.0f; // piksel Canvas Output
+    // Titik polygon untuk Pen, koordinat lokal 0..1.
+    std::vector<Point2D> points;
+
+    void ResetPenPoints() {
+        points = {
+            Point2D(0.50f, 0.04f),
+            Point2D(0.96f, 0.50f),
+            Point2D(0.50f, 0.96f),
+            Point2D(0.04f, 0.50f)
+        };
+    }
+
+    void EnsureValid() {
+        if (shape == MaskShape::Pen && points.size() < 3) {
+            ResetPenPoints();
+        }
+    }
+};
+
 struct CanvasSource {
     std::string id;
     std::string name;
@@ -286,6 +326,7 @@ struct CanvasSource {
 
     InputTransform input;
     TestCardSettings testcard;
+    OutputMaskSettings output_mask;
     OutputTransform output;
 };
 
@@ -314,11 +355,22 @@ struct VirtualCanvas {
     std::vector<CanvasSource*> GetInputSources() {
         std::vector<CanvasSource*> inputs;
         for (auto& s : sources) {
-            if (!IsFrameType(s.type)) {
+            // Output Masking bukan sumber gambar: hanya memotong Canvas Output.
+            if (!IsFrameType(s.type) && !IsOutputMaskType(s.type)) {
                 inputs.push_back(&s);
             }
         }
         return inputs;
+    }
+
+    std::vector<CanvasSource*> GetOutputMasks() {
+        std::vector<CanvasSource*> masks;
+        for (auto& s : sources) {
+            if (IsOutputMaskType(s.type)) {
+                masks.push_back(&s);
+            }
+        }
+        return masks;
     }
 };
 

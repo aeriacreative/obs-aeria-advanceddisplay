@@ -564,6 +564,12 @@ std::string DisplayModel::AddSource(const std::string& canvasId, SourceType type
             case SourceType::ObsSource:
                 cs.name = targetName.empty() ? "Source" : targetName;
                 break;
+            case SourceType::OutputMask:
+                cs.name = "Output Mask";
+                break;
+            case SourceType::TestCard:
+                cs.name = "TestCard";
+                break;
             }
         }
 
@@ -571,7 +577,6 @@ std::string DisplayModel::AddSource(const std::string& canvasId, SourceType type
         cs.input.y = 0.0f;
         cs.input.width = static_cast<float>(canvas->width);
         cs.input.height = static_cast<float>(canvas->height);
-
         // Virtual Canvas source: default seukuran (tidak di-stretch) canvas sumber,
         // diletakkan di tengah canvas pemilik.
         if (type == SourceType::Canvas && !targetName.empty()) {
@@ -583,7 +588,19 @@ std::string DisplayModel::AddSource(const std::string& canvasId, SourceType type
                 cs.input.y = (static_cast<float>(canvas->height) - cs.input.height) * 0.5f;
             }
         }
-        cs.output.ResetCorners(static_cast<float>(canvas->width), static_cast<float>(canvas->height));
+        float cw = static_cast<float>(canvas->width);
+        float ch = static_cast<float>(canvas->height);
+        if (type == SourceType::OutputMask) {
+            // Default mask sedikit di dalam canvas agar efeknya langsung terlihat
+            // saat source baru ditambahkan (bukan menutupi seluruh canvas).
+            float margin = 0.1f;
+            cs.output.ResetCorners(cw * (1.0f - 2.0f * margin),
+                                   ch * (1.0f - 2.0f * margin),
+                                   cw * margin, ch * margin);
+            cs.output_mask.EnsureValid();
+        } else {
+            cs.output.ResetCorners(cw, ch);
+        }
 
         // Organization rule:
         // Frames go to the upper zone (beginning of sources vector)
@@ -756,6 +773,23 @@ void DisplayModel::UpdateTestCardSettings(const std::string& canvasId, const std
     }
 }
 
+void DisplayModel::UpdateOutputMaskSettings(const std::string& canvasId, const std::string& sourceId,
+                                            const OutputMaskSettings& mask) {
+    bool updated = false;
+    {
+        std::lock_guard<std::recursive_mutex> lock(config_mutex_);
+        auto* src = GetSourceById(canvasId, sourceId);
+        if (src && IsOutputMaskType(src->type)) {
+            src->output_mask = mask;
+            src->output_mask.EnsureValid();
+            updated = true;
+        }
+    }
+    if (updated) {
+        emit SourceTransformChanged(sourceId);
+    }
+}
+
 bool DisplayModel::RenameSource(const std::string& canvasId, const std::string& sourceId, const std::string& newName) {
     if (newName.empty()) return false;
     bool renamed = false;
@@ -917,7 +951,16 @@ void DisplayModel::ResetSourceTransform(const std::string& canvasId, const std::
         src->input.flip_h = false;
         src->input.flip_v = false;
         src->input.opacity = 1.0f;
-        src->output.ResetCorners(static_cast<float>(canvas->width), static_cast<float>(canvas->height));
+        if (IsOutputMaskType(src->type)) {
+            float cw = static_cast<float>(canvas->width);
+            float ch = static_cast<float>(canvas->height);
+            float margin = 0.1f;
+            src->output.ResetCorners(cw * (1.0f - 2.0f * margin),
+                                     ch * (1.0f - 2.0f * margin),
+                                     cw * margin, ch * margin);
+        } else {
+            src->output.ResetCorners(static_cast<float>(canvas->width), static_cast<float>(canvas->height));
+        }
     }
     emit SourceTransformChanged(sourceId);
 }

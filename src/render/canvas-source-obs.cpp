@@ -31,9 +31,12 @@ namespace {
 
     static gs_effect_t* s_homographyEffect = nullptr;
     static gs_effect_t* s_meshEffect = nullptr;
+    static gs_effect_t* s_outputMaskEffect = nullptr;
     static gs_texrender_t* s_fallbackTexRender = nullptr;
     static gs_texrender_t* s_previewTexRender = nullptr;
     static gs_texrender_t* s_cropTexRender[kMaxRenderDepth] = {};
+    static gs_texrender_t* s_outputCompositeTexRender[kMaxRenderDepth] = {};
+    static gs_texrender_t* s_outputMaskTexRender[kMaxRenderDepth] = {};
     static std::unordered_map<std::string, obs_source_t*> s_canvasSourceMap;
     static std::unordered_map<obs_source_t*, std::string> s_sourceToCanvasId;
     static std::mutex s_sourceMapMutex;
@@ -55,7 +58,7 @@ uniform float4 hom_row2;
 uniform float4 uv_bounds;
 uniform float opacity;
 uniform float4 mask_rect;
-uniform float2 mask_feather;
+uniform float4 mask_feather; // per-edge: x=left, y=top, z=right, w=bottom
 uniform float mask_invert;
 
 sampler_state textureSampler {
@@ -112,11 +115,11 @@ float4 PSWarp(VertDataOut v_in) : TARGET
 	}
 
 	float4 color = image.Sample(textureSampler, uv);
-	float2 mf = max(mask_feather, float2(1e-5, 1e-5));
+	float4 mf = max(mask_feather, float4(1e-5, 1e-5, 1e-5, 1e-5));
 	float aL = smoothstep(mask_rect.x - mf.x, mask_rect.x + mf.x, uv.x);
-	float aR = 1.0 - smoothstep(mask_rect.z - mf.x, mask_rect.z + mf.x, uv.x);
+	float aR = 1.0 - smoothstep(mask_rect.z - mf.z, mask_rect.z + mf.z, uv.x);
 	float aT = smoothstep(mask_rect.y - mf.y, mask_rect.y + mf.y, uv.y);
-	float aB = 1.0 - smoothstep(mask_rect.w - mf.y, mask_rect.w + mf.y, uv.y);
+	float aB = 1.0 - smoothstep(mask_rect.w - mf.w, mask_rect.w + mf.w, uv.y);
 	float m = aL * aR * aT * aB;
 	if (mask_invert > 0.5) {
 		m = 1.0 - m;
@@ -140,7 +143,7 @@ uniform float4x4 ViewProj;
 uniform texture2d image;
 uniform float opacity;
 uniform float4 mask_rect;
-uniform float2 mask_feather;
+uniform float4 mask_feather; // per-edge: x=left, y=top, z=right, w=bottom
 uniform float mask_invert;
 
 sampler_state textureSampler {
@@ -173,11 +176,11 @@ float4 PSMesh(VertDataOut v_in) : TARGET
 		return float4(0.0, 0.0, 0.0, 0.0);
 	}
 	float4 color = image.Sample(textureSampler, v_in.uv);
-	float2 mf = max(mask_feather, float2(1e-5, 1e-5));
+	float4 mf = max(mask_feather, float4(1e-5, 1e-5, 1e-5, 1e-5));
 	float aL = smoothstep(mask_rect.x - mf.x, mask_rect.x + mf.x, v_in.uv.x);
-	float aR = 1.0 - smoothstep(mask_rect.z - mf.x, mask_rect.z + mf.x, v_in.uv.x);
+	float aR = 1.0 - smoothstep(mask_rect.z - mf.z, mask_rect.z + mf.z, v_in.uv.x);
 	float aT = smoothstep(mask_rect.y - mf.y, mask_rect.y + mf.y, v_in.uv.y);
-	float aB = 1.0 - smoothstep(mask_rect.w - mf.y, mask_rect.w + mf.y, v_in.uv.y);
+	float aB = 1.0 - smoothstep(mask_rect.w - mf.w, mask_rect.w + mf.w, v_in.uv.y);
 	float m = aL * aR * aT * aB;
 	if (mask_invert > 0.5) {
 		m = 1.0 - m;
@@ -192,6 +195,145 @@ technique Draw
 	{
 		vertex_shader = VSDefault(v_in);
 		pixel_shader  = PSMesh(v_in);
+	}
+}
+)";
+
+    // Fallback (embedded) for data/shaders/output_mask.effect.
+    static const char* kOutputMaskShaderSource = R"(
+uniform float4x4 ViewProj;
+uniform texture2d image;
+uniform texture2d mask_tex;
+uniform float4 hom_row0;
+uniform float4 hom_row1;
+uniform float4 hom_row2;
+uniform float shape;
+uniform float invert;
+uniform float feather_u;
+uniform float feather_v;
+uniform float point_count;
+uniform float4 points[64];
+
+sampler_state textureSampler {
+	Filter    = Linear;
+	AddressU  = Clamp;
+	AddressV  = Clamp;
+};
+
+struct VertDataIn {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+struct VertDataOut {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+	float2 screen_pos : TEXCOORD1;
+};
+
+VertDataOut VSDefault(VertDataIn v_in)
+{
+	VertDataOut vert_out;
+	vert_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	vert_out.uv  = v_in.uv;
+	vert_out.screen_pos = v_in.pos.xy;
+	return vert_out;
+}
+
+float RectCoverage(float2 uv)
+{
+	float2 d = min(uv, 1.0 - uv);
+	float2 nd = float2(d.x / max(feather_u, 1e-5),
+	                   d.y / max(feather_v, 1e-5));
+	float2 od = max(-uv, uv - 1.0);
+	float2 nod = float2(od.x / max(feather_u, 1e-5),
+	                    od.y / max(feather_v, 1e-5));
+	bool inside = (uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0);
+	float dist = inside ? min(nd.x, nd.y) : -max(nod.x, nod.y);
+	return smoothstep(-1.0, 1.0, dist);
+}
+
+float CircleCoverage(float2 uv)
+{
+	float f = max((feather_u + feather_v) * 0.5, 1e-5);
+	float2 p = (uv - 0.5) * 2.0;
+	float r = length(p);
+	float dist = (1.0 - r) / (f * 2.0);
+	return smoothstep(-1.0, 1.0, dist);
+}
+
+float PenCoverage(float2 uv)
+{
+	int count = int(point_count);
+	if (count < 3) return 0.0;
+	bool inside = false;
+	float minDist = 1e9;
+	for (int i = 0; i < 64; ++i) {
+		if (i >= count) break;
+		int j = (i + 1 < count) ? (i + 1) : 0;
+		float2 a = points[i].xy;
+		float2 b = points[j].xy;
+		bool cond = ((a.y > uv.y) != (b.y > uv.y));
+		if (cond) {
+			float xCross = (b.x - a.x) * (uv.y - a.y) / (b.y - a.y) + a.x;
+			if (uv.x < xCross) inside = !inside;
+		}
+		float2 ab = b - a;
+		float2 ap = uv - a;
+		float t = clamp(dot(ap, ab) / max(dot(ab, ab), 1e-9), 0.0, 1.0);
+		float2 closest = a + t * ab;
+		minDist = min(minDist, length(uv - closest));
+	}
+	float f = max((feather_u + feather_v) * 0.5, 1e-5);
+	float dist = (inside ? minDist : -minDist) / f;
+	return smoothstep(-1.0, 1.0, dist);
+}
+
+float4 PSMask(VertDataOut v_in) : TARGET
+{
+	float3 h_in = float3(v_in.screen_pos.x, v_in.screen_pos.y, 1.0);
+	float w_prime = dot(hom_row2.xyz, h_in);
+	if (abs(w_prime) < 1e-6) {
+		return float4(1.0, 1.0, 1.0, 1.0);
+	}
+	float2 uv = float2(dot(hom_row0.xyz, h_in), dot(hom_row1.xyz, h_in)) / w_prime;
+	float cov;
+	if (shape < 0.5) {
+		cov = RectCoverage(uv);
+	} else if (shape < 1.5) {
+		cov = CircleCoverage(uv);
+	} else {
+		cov = PenCoverage(uv);
+	}
+	if (invert > 0.5) {
+		cov = 1.0 - cov;
+	}
+	return float4(1.0, 1.0, 1.0, cov);
+}
+
+float4 PSComposite(VertDataOut v_in) : TARGET
+{
+	float4 color = image.Sample(textureSampler, v_in.uv);
+	float4 mask = mask_tex.Sample(textureSampler, v_in.uv);
+	color *= mask.r;
+	return color;
+}
+
+technique Mask
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSMask(v_in);
+	}
+}
+
+technique Composite
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSComposite(v_in);
 	}
 }
 )";
@@ -243,6 +385,26 @@ technique Draw
                 s_meshEffect = gs_effect_create(kMeshShaderSource, "embedded_mesh", &errStr);
                 if (!s_meshEffect && errStr) {
                     blog(LOG_ERROR, "[aeria-advanceddisplay] Failed to compile embedded mesh shader: %s", errStr);
+                }
+                bfree(errStr);
+            }
+        }
+        if (!s_outputMaskEffect) {
+            char* errStr = nullptr;
+            char* shaderPath = obs_module_file("shaders/output_mask.effect");
+            if (shaderPath) {
+                s_outputMaskEffect = gs_effect_create_from_file(shaderPath, &errStr);
+                if (!s_outputMaskEffect && errStr) {
+                    blog(LOG_ERROR, "[aeria-advanceddisplay] Failed to compile output_mask.effect: %s", errStr);
+                }
+                bfree(errStr);
+                errStr = nullptr;
+                bfree(shaderPath);
+            }
+            if (!s_outputMaskEffect) {
+                s_outputMaskEffect = gs_effect_create(kOutputMaskShaderSource, "embedded_output_mask", &errStr);
+                if (!s_outputMaskEffect && errStr) {
+                    blog(LOG_ERROR, "[aeria-advanceddisplay] Failed to compile embedded output mask shader: %s", errStr);
                 }
                 bfree(errStr);
             }
@@ -1121,8 +1283,10 @@ technique Draw
     // Forward declaration (dipakai oleh helper feed di bawah).
     void RenderInputSourceLayer(const CanvasSource& src, const std::string& ownerCanvasId,
                                 const gs_rect* restoreScissor);
+    // applyOutputMask = true hanya untuk jalur Canvas Output; Canvas Input
+    // tidak boleh terpengaruh Output Masking.
     void RenderCanvasWithTexRender(VirtualCanvas& canvas, uint32_t width, uint32_t height,
-                                   gs_texrender_t* texrender);
+                                   gs_texrender_t* texrender, bool applyOutputMask = false);
 
     static gs_texrender_t* s_canvasFeedTexRender[kMaxRenderDepth] = {};       // input composite
     static gs_texrender_t* s_canvasFeedOutTexRender[kMaxRenderDepth] = {};    // output target
@@ -1265,7 +1429,7 @@ technique Draw
                          -100.0f, 100.0f);
                 // RenderCanvasWithTexRender menggambar composite input + frame
                 // (output) ke render target yang sedang aktif, yaitu outTR.
-                RenderCanvasWithTexRender(canvas, outW, outH, inTR);
+                RenderCanvasWithTexRender(canvas, outW, outH, inTR, true);
                 gs_texrender_end(outTR);
                 tex = gs_texrender_get_texture(outTR);
             }
@@ -1454,7 +1618,157 @@ technique Draw
         releaseTarget();
     }
 
-    void RenderCanvasWithTexRender(VirtualCanvas& canvas, uint32_t width, uint32_t height, gs_texrender_t* texrender) {
+    // =========================================================
+    // Output Masking (MSK) — hanya untuk Canvas Output
+    // =========================================================
+
+    static bool CanvasHasVisibleOutputMask(const VirtualCanvas& canvas) {
+        for (const auto& s : canvas.sources) {
+            if (IsOutputMaskType(s.type) && s.visible) return true;
+        }
+        return false;
+    }
+
+    // Gambar coverage satu mask ke mask texrender yang sedang aktif.
+    // Blend yang dipakai (di caller): dst *= src.alpha, jadi mask texrender
+    // dimulai dari putih lalu dikalikan coverage setiap mask (irisan mask).
+    static void DrawOutputMaskCoverage(const CanvasSource& mask,
+                                       uint32_t width, uint32_t height) {
+        if (!s_outputMaskEffect) return;
+
+        Matrix3x3 invH;
+        if (!HomographySolver::FindInverseHomography(mask.output.corners, 1.0f, 1.0f, invH)) {
+            return;
+        }
+
+        vec4 row0, row1, row2;
+        vec4_set(&row0, invH.m[0][0], invH.m[0][1], invH.m[0][2], 0.0f);
+        vec4_set(&row1, invH.m[1][0], invH.m[1][1], invH.m[1][2], 0.0f);
+        vec4_set(&row2, invH.m[2][0], invH.m[2][1], invH.m[2][2], 0.0f);
+
+        gs_eparam_t* r0 = gs_effect_get_param_by_name(s_outputMaskEffect, "hom_row0");
+        gs_eparam_t* r1 = gs_effect_get_param_by_name(s_outputMaskEffect, "hom_row1");
+        gs_eparam_t* r2 = gs_effect_get_param_by_name(s_outputMaskEffect, "hom_row2");
+        if (r0) gs_effect_set_vec4(r0, &row0);
+        if (r1) gs_effect_set_vec4(r1, &row1);
+        if (r2) gs_effect_set_vec4(r2, &row2);
+
+        // Konversi feather (piksel Canvas Output) ke satuan local UV mask.
+        auto edgeLen = [](const Point2D& a, const Point2D& b) {
+            float dx = b.x - a.x;
+            float dy = b.y - a.y;
+            return std::sqrt(dx * dx + dy * dy);
+        };
+        float edgeW = 0.5f * (edgeLen(mask.output.corners[0], mask.output.corners[1]) +
+                              edgeLen(mask.output.corners[3], mask.output.corners[2]));
+        float edgeH = 0.5f * (edgeLen(mask.output.corners[0], mask.output.corners[3]) +
+                              edgeLen(mask.output.corners[1], mask.output.corners[2]));
+        float fp = std::max(0.0f, mask.output_mask.feather);
+        float fu = fp / std::max(1.0f, edgeW);
+        float fv = fp / std::max(1.0f, edgeH);
+
+        gs_eparam_t* shapeParam = gs_effect_get_param_by_name(s_outputMaskEffect, "shape");
+        gs_eparam_t* invertParam = gs_effect_get_param_by_name(s_outputMaskEffect, "invert");
+        gs_eparam_t* fuParam = gs_effect_get_param_by_name(s_outputMaskEffect, "feather_u");
+        gs_eparam_t* fvParam = gs_effect_get_param_by_name(s_outputMaskEffect, "feather_v");
+        if (shapeParam) gs_effect_set_float(shapeParam, static_cast<float>(static_cast<int>(mask.output_mask.shape)));
+        if (invertParam) gs_effect_set_float(invertParam, mask.output_mask.invert ? 1.0f : 0.0f);
+        if (fuParam) gs_effect_set_float(fuParam, fu);
+        if (fvParam) gs_effect_set_float(fvParam, fv);
+
+        int count = 0;
+        vec4 pts[64];
+        std::memset(pts, 0, sizeof(pts));
+        if (mask.output_mask.shape == MaskShape::Pen) {
+            count = static_cast<int>(std::min<size_t>(mask.output_mask.points.size(), 64));
+            for (int i = 0; i < count; ++i) {
+                vec4_set(&pts[i], mask.output_mask.points[i].x, mask.output_mask.points[i].y, 0.0f, 0.0f);
+            }
+        }
+        gs_eparam_t* countParam = gs_effect_get_param_by_name(s_outputMaskEffect, "point_count");
+        gs_eparam_t* ptsParam = gs_effect_get_param_by_name(s_outputMaskEffect, "points");
+        if (countParam) gs_effect_set_float(countParam, static_cast<float>(count));
+        if (ptsParam) gs_effect_set_val(ptsParam, pts, sizeof(pts));
+
+        float w = static_cast<float>(width);
+        float h = static_cast<float>(height);
+        while (gs_effect_loop(s_outputMaskEffect, "Mask")) {
+            gs_render_start(true);
+            gs_texcoord(0.0f, 0.0f, 0); gs_vertex2f(0.0f, 0.0f);
+            gs_texcoord(1.0f, 0.0f, 0); gs_vertex2f(w, 0.0f);
+            gs_texcoord(0.0f, 1.0f, 0); gs_vertex2f(0.0f, h);
+
+            gs_texcoord(1.0f, 0.0f, 0); gs_vertex2f(w, 0.0f);
+            gs_texcoord(1.0f, 1.0f, 0); gs_vertex2f(w, h);
+            gs_texcoord(0.0f, 1.0f, 0); gs_vertex2f(0.0f, h);
+            gs_render_stop(GS_TRIS);
+        }
+    }
+
+    // Bangun mask texture lalu komposit hasil Canvas Output dengan mask tsb.
+    static void RenderMaskedCanvasOutput(VirtualCanvas& canvas, uint32_t width, uint32_t height,
+                                         gs_texture_t* compositeTex) {
+        if (!compositeTex || !s_outputMaskEffect) return;
+
+        int depthIdx = std::clamp(s_renderDepth, 0, kMaxRenderDepth - 1);
+        if (!s_outputMaskTexRender[depthIdx]) {
+            s_outputMaskTexRender[depthIdx] = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
+        }
+        gs_texrender_t* maskTR = s_outputMaskTexRender[depthIdx];
+        if (!maskTR || t_activeTexRenders.count(maskTR) > 0) return;
+
+        {
+            ScopedTexRenderGuard guard(maskTR);
+            if (!guard.inserted) return;
+            gs_texrender_reset(maskTR);
+            gs_set_scissor_rect(nullptr);
+            if (!gs_texrender_begin(maskTR, width, height)) return;
+
+            vec4 white;
+            vec4_set(&white, 1.0f, 1.0f, 1.0f, 1.0f);
+            gs_clear(GS_CLEAR_COLOR, &white, 0.0f, 0);
+            gs_ortho(0.0f, static_cast<float>(width), 0.0f, static_cast<float>(height), -100.0f, 100.0f);
+
+            gs_blend_state_push();
+            gs_blend_function_separate(GS_BLEND_ZERO, GS_BLEND_SRCALPHA,
+                                       GS_BLEND_ZERO, GS_BLEND_SRCALPHA);
+            for (const auto& s : canvas.sources) {
+                if (!IsOutputMaskType(s.type) || !s.visible) continue;
+                DrawOutputMaskCoverage(s, width, height);
+            }
+            gs_blend_state_pop();
+            gs_texrender_end(maskTR);
+        }
+
+        gs_texture_t* maskTex = gs_texrender_get_texture(maskTR);
+        if (!maskTex) return;
+
+        gs_eparam_t* imgParam = gs_effect_get_param_by_name(s_outputMaskEffect, "image");
+        gs_eparam_t* maskParam = gs_effect_get_param_by_name(s_outputMaskEffect, "mask_tex");
+        if (imgParam) gs_effect_set_texture(imgParam, compositeTex);
+        if (maskParam) gs_effect_set_texture(maskParam, maskTex);
+
+        float w = static_cast<float>(width);
+        float h = static_cast<float>(height);
+        gs_blend_state_push();
+        gs_blend_function_separate(GS_BLEND_ONE, GS_BLEND_INVSRCALPHA,
+                                   GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
+        while (gs_effect_loop(s_outputMaskEffect, "Composite")) {
+            gs_render_start(true);
+            gs_texcoord(0.0f, 0.0f, 0); gs_vertex2f(0.0f, 0.0f);
+            gs_texcoord(1.0f, 0.0f, 0); gs_vertex2f(w, 0.0f);
+            gs_texcoord(0.0f, 1.0f, 0); gs_vertex2f(0.0f, h);
+
+            gs_texcoord(1.0f, 0.0f, 0); gs_vertex2f(w, 0.0f);
+            gs_texcoord(1.0f, 1.0f, 0); gs_vertex2f(w, h);
+            gs_texcoord(0.0f, 1.0f, 0); gs_vertex2f(0.0f, h);
+            gs_render_stop(GS_TRIS);
+        }
+        gs_blend_state_pop();
+    }
+
+    void RenderCanvasWithTexRender(VirtualCanvas& canvas, uint32_t width, uint32_t height,
+                                   gs_texrender_t* texrender, bool applyOutputMask) {
         if (width == 0 || height == 0 || !texrender) return;
         if (t_activeCanvasIds.count(canvas.id) > 0 || t_activeTexRenders.count(texrender) > 0) return;
         if (s_renderDepth >= kMaxRenderDepth) return;
@@ -1510,6 +1824,32 @@ technique Draw
         // Note: gs_texrender_end already restored caller's viewport and projection matrix
         // (essential for OBS Windowed Projector scaling and monitor aspect letterboxing!)
 
+        // Output Masking hanya diterapkan di jalur Canvas Output. Hasil komposit
+        // output dirender dulu ke texrender, lalu dikompositkan dengan mask.
+        bool outputMaskActive = false;
+        gs_texrender_t* outCompositeTR = nullptr;
+        if (applyOutputMask && s_outputMaskEffect && CanvasHasVisibleOutputMask(canvas)) {
+            int depthIdx = std::clamp(s_renderDepth, 0, kMaxRenderDepth - 1);
+            if (!s_outputCompositeTexRender[depthIdx]) {
+                s_outputCompositeTexRender[depthIdx] = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
+            }
+            outCompositeTR = s_outputCompositeTexRender[depthIdx];
+            if (outCompositeTR && t_activeTexRenders.count(outCompositeTR) == 0) {
+                gs_texrender_reset(outCompositeTR);
+                gs_set_scissor_rect(nullptr);
+                if (gs_texrender_begin(outCompositeTR, width, height)) {
+                    vec4 clearMask;
+                    vec4_set(&clearMask, 0.0f, 0.0f, 0.0f, 0.0f);
+                    gs_clear(GS_CLEAR_COLOR, &clearMask, 0.0f, 0);
+                    gs_ortho(0.0f, static_cast<float>(width), 0.0f,
+                             static_cast<float>(height), -100.0f, 100.0f);
+                    outputMaskActive = true;
+                } else {
+                    outCompositeTR = nullptr;
+                }
+            }
+        }
+
         gs_blend_state_push();
         gs_blend_function_separate(GS_BLEND_ONE, GS_BLEND_INVSRCALPHA, GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
 
@@ -1525,10 +1865,7 @@ technique Draw
                     gs_draw_sprite(inputTex, 0, width, height);
                 }
             }
-            gs_blend_state_pop();
-            return;
-        }
-
+        } else {
         for (auto* frame : frames) {
             if (!frame || !frame->visible) continue;
 
@@ -1542,10 +1879,10 @@ technique Draw
             // Frame masking: hitung area mask dalam UV ruang input. Bila Frame
             // tidak punya mask, area penuh (0,0,1,1) membuat mask = 1.
             vec4 maskRect;
-            vec2 maskFeather;
+            vec4 maskFeather;
             float maskInvert = 0.0f;
             vec4_set(&maskRect, 0.0f, 0.0f, 1.0f, 1.0f);
-            vec2_set(&maskFeather, 0.0f, 0.0f);
+            vec4_set(&maskFeather, 0.0f, 0.0f, 0.0f, 0.0f);
             if (frame->input.HasFrameMask()) {
                 float ml = std::clamp(frame->input.mask_left, 0.0f, std::max(0.0f, inW - 1.0f));
                 float mt = std::clamp(frame->input.mask_top, 0.0f, std::max(0.0f, inH - 1.0f));
@@ -1556,8 +1893,16 @@ technique Draw
                          (inY + mt) / static_cast<float>(height),
                          (inX + inW - mr) / static_cast<float>(width),
                          (inY + inH - mb) / static_cast<float>(height));
+                // Feather hanya diterapkan pada sisi yang benar-benar ter-mask.
+                // Sisi tanpa inset tetap tepi keras (tanpa gradasi).
                 float fp = std::max(0.0f, frame->input.mask_feather);
-                vec2_set(&maskFeather, fp / static_cast<float>(width), fp / static_cast<float>(height));
+                float fl = (ml > 0.05f) ? fp : 0.0f;
+                float ft = (mt > 0.05f) ? fp : 0.0f;
+                float fr = (mr > 0.05f) ? fp : 0.0f;
+                float fb = (mb > 0.05f) ? fp : 0.0f;
+                vec4_set(&maskFeather,
+                         fl / static_cast<float>(width), ft / static_cast<float>(height),
+                         fr / static_cast<float>(width), fb / static_cast<float>(height));
                 maskInvert = frame->input.mask_invert ? 1.0f : 0.0f;
             }
             auto applyMask = [&](gs_effect_t* effect) {
@@ -1565,7 +1910,7 @@ technique Draw
                 gs_eparam_t* mfp = gs_effect_get_param_by_name(effect, "mask_feather");
                 gs_eparam_t* mip = gs_effect_get_param_by_name(effect, "mask_invert");
                 if (mp) gs_effect_set_vec4(mp, &maskRect);
-                if (mfp) gs_effect_set_vec2(mfp, &maskFeather);
+                if (mfp) gs_effect_set_vec4(mfp, &maskFeather);
                 if (mip) gs_effect_set_float(mip, maskInvert);
             };
 
@@ -1722,8 +2067,17 @@ technique Draw
                 }
             }
         }
+        }
 
         gs_blend_state_pop();
+
+        if (outputMaskActive && outCompositeTR) {
+            gs_texrender_end(outCompositeTR);
+            gs_texture_t* outTex = gs_texrender_get_texture(outCompositeTR);
+            if (outTex) {
+                RenderMaskedCanvasOutput(canvas, width, height, outTex);
+            }
+        }
     }
 
     void CanvasSourceVideoRender(void* data, gs_effect_t*) {
@@ -1746,7 +2100,7 @@ technique Draw
         if (!ctx->input_texrender) {
             ctx->input_texrender = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
         }
-        RenderCanvasWithTexRender(canvas, canvas.width, canvas.height, ctx->input_texrender);
+        RenderCanvasWithTexRender(canvas, canvas.width, canvas.height, ctx->input_texrender, true);
     }
 
     obs_source_info s_canvasSourceInfo = {};
@@ -1814,6 +2168,14 @@ void CanvasSourceObs::Shutdown() {
             gs_texrender_destroy(s_canvasFeedOutInTexRender[i]);
             s_canvasFeedOutInTexRender[i] = nullptr;
         }
+        if (s_outputCompositeTexRender[i]) {
+            gs_texrender_destroy(s_outputCompositeTexRender[i]);
+            s_outputCompositeTexRender[i] = nullptr;
+        }
+        if (s_outputMaskTexRender[i]) {
+            gs_texrender_destroy(s_outputMaskTexRender[i]);
+            s_outputMaskTexRender[i] = nullptr;
+        }
     }
     if (s_previewTexRender) {
         gs_texrender_destroy(s_previewTexRender);
@@ -1830,6 +2192,10 @@ void CanvasSourceObs::Shutdown() {
     if (s_meshEffect) {
         gs_effect_destroy(s_meshEffect);
         s_meshEffect = nullptr;
+    }
+    if (s_outputMaskEffect) {
+        gs_effect_destroy(s_outputMaskEffect);
+        s_outputMaskEffect = nullptr;
     }
     obs_leave_graphics();
 }
@@ -1902,7 +2268,7 @@ void CanvasSourceObs::RenderCanvas(const std::string& canvasId, uint32_t width, 
     if (!s_fallbackTexRender) {
         s_fallbackTexRender = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
     }
-    RenderCanvasWithTexRender(canvas, width, height, s_fallbackTexRender);
+    RenderCanvasWithTexRender(canvas, width, height, s_fallbackTexRender, true);
 }
 
 void CanvasSourceObs::RenderCanvasInputPreview(const std::string& canvasId, const gs_rect* clipRect) {
@@ -1944,7 +2310,7 @@ void CanvasSourceObs::RenderCanvasOutputPreview(const std::string& canvasId, uin
     if (!s_previewTexRender) {
         s_previewTexRender = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
     }
-    RenderCanvasWithTexRender(canvas, width, height, s_previewTexRender);
+    RenderCanvasWithTexRender(canvas, width, height, s_previewTexRender, true);
 }
 
 } // namespace AeriaDisplay

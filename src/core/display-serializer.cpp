@@ -75,6 +75,26 @@ obs_data_t* DisplaySerializer::SaveToObsData(const DisplayConfig& config) {
             }
             obs_data_release(inData);
 
+            // Output masking shape
+            if (src.type == SourceType::OutputMask) {
+                obs_data_t* omData = obs_data_create();
+                obs_data_set_int(omData, "shape", static_cast<int>(src.output_mask.shape));
+                obs_data_set_bool(omData, "invert", src.output_mask.invert);
+                obs_data_set_double(omData, "feather", src.output_mask.feather);
+                obs_data_array_t* ptsArray = obs_data_array_create();
+                for (const auto& p : src.output_mask.points) {
+                    obs_data_t* ptData = obs_data_create();
+                    obs_data_set_double(ptData, "x", p.x);
+                    obs_data_set_double(ptData, "y", p.y);
+                    obs_data_array_push_back(ptsArray, ptData);
+                    obs_data_release(ptData);
+                }
+                obs_data_set_array(omData, "points", ptsArray);
+                obs_data_array_release(ptsArray);
+                obs_data_set_obj(sData, "output_mask", omData);
+                obs_data_release(omData);
+            }
+
             // Output transform
             obs_data_t* outData = obs_data_create();
             obs_data_set_int(outData, "edit_mode", static_cast<int>(src.output.edit_mode));
@@ -247,6 +267,32 @@ bool DisplaySerializer::LoadFromObsData(DisplayConfig& config, obs_data_t* data)
                             obs_data_release(tcData);
                         }
                     }
+                    if (cs.type == SourceType::OutputMask) {
+                        obs_data_t* omData = obs_data_get_obj(sData, "output_mask");
+                        if (omData) {
+                            cs.output_mask.shape = static_cast<MaskShape>(obs_data_get_int(omData, "shape"));
+                            cs.output_mask.invert = obs_data_get_bool(omData, "invert");
+                            cs.output_mask.feather = static_cast<float>(obs_data_get_double(omData, "feather"));
+                            obs_data_array_t* ptsArray = obs_data_get_array(omData, "points");
+                            if (ptsArray) {
+                                size_t count = obs_data_array_count(ptsArray);
+                                cs.output_mask.points.clear();
+                                for (size_t pi = 0; pi < count; ++pi) {
+                                    obs_data_t* ptData = obs_data_array_item(ptsArray, pi);
+                                    if (ptData) {
+                                        cs.output_mask.points.push_back(Point2D(
+                                            static_cast<float>(obs_data_get_double(ptData, "x")),
+                                            static_cast<float>(obs_data_get_double(ptData, "y"))));
+                                        obs_data_release(ptData);
+                                    }
+                                }
+                                obs_data_array_release(ptsArray);
+                            }
+                            cs.output_mask.EnsureValid();
+                            obs_data_release(omData);
+                        }
+                    }
+
                     obs_data_t* outData = obs_data_get_obj(sData, "output");
                     if (outData) {
                         cs.output.edit_mode = static_cast<OutputEditMode>(obs_data_get_int(outData, "edit_mode"));

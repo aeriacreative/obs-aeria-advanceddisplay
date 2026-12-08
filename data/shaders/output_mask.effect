@@ -1,0 +1,154 @@
+// Output Masking (MSK) shader.
+// Technique "Mask"    : renders per-fragment coverage of one mask shape into a mask texture.
+// Technique "Composite": draws the Canvas Output composite multiplied by the mask texture.
+uniform float4x4 ViewProj;
+uniform texture2d image;
+uniform texture2d mask_tex;
+
+// Inverse homography mapping Canvas Output pixel -> mask local UV [0,1].
+uniform float4 hom_row0;
+uniform float4 hom_row1;
+uniform float4 hom_row2;
+
+// shape: 0 = Rectangle, 1 = Circle, 2 = Pen polygon.
+uniform float shape;
+uniform float invert;
+// Feather width converted to mask-local units (u and v axes).
+uniform float feather_u;
+uniform float feather_v;
+// Pen points, local UV [0,1].
+uniform float point_count;
+uniform float4 points[64];
+
+sampler_state textureSampler {
+	Filter    = Linear;
+	AddressU  = Clamp;
+	AddressV  = Clamp;
+};
+
+struct VertDataIn {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+struct VertDataOut {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+	float2 screen_pos : TEXCOORD1;
+};
+
+VertDataOut VSDefault(VertDataIn v_in)
+{
+	VertDataOut vert_out;
+	vert_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	vert_out.uv  = v_in.uv;
+	vert_out.screen_pos = v_in.pos.xy;
+	return vert_out;
+}
+
+float RectCoverage(float2 uv)
+{
+	float2 d = min(uv, 1.0 - uv);
+	float2 nd = float2(d.x / max(feather_u, 1e-5),
+	                   d.y / max(feather_v, 1e-5));
+	float2 od = max(-uv, uv - 1.0);
+	float2 nod = float2(od.x / max(feather_u, 1e-5),
+	                    od.y / max(feather_v, 1e-5));
+
+	bool inside = (uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0);
+	float dist = inside ? min(nd.x, nd.y) : -max(nod.x, nod.y);
+	return smoothstep(-1.0, 1.0, dist);
+}
+
+float CircleCoverage(float2 uv)
+{
+	float f = max((feather_u + feather_v) * 0.5, 1e-5);
+	float2 p = (uv - 0.5) * 2.0;
+	float r = length(p);
+	float dist = (1.0 - r) / (f * 2.0);
+	return smoothstep(-1.0, 1.0, dist);
+}
+
+float PenCoverage(float2 uv)
+{
+	int count = int(point_count);
+	if (count < 3) return 0.0;
+
+	bool inside = false;
+	float minDist = 1e9;
+	for (int i = 0; i < 64; ++i) {
+		if (i >= count) break;
+		int j = (i + 1 < count) ? (i + 1) : 0;
+		float2 a = points[i].xy;
+		float2 b = points[j].xy;
+
+		bool cond = ((a.y > uv.y) != (b.y > uv.y));
+		if (cond) {
+			float xCross = (b.x - a.x) * (uv.y - a.y) / (b.y - a.y) + a.x;
+			if (uv.x < xCross) inside = !inside;
+		}
+
+		float2 ab = b - a;
+		float2 ap = uv - a;
+		float t = clamp(dot(ap, ab) / max(dot(ab, ab), 1e-9), 0.0, 1.0);
+		float2 closest = a + t * ab;
+		minDist = min(minDist, length(uv - closest));
+	}
+
+	float f = max((feather_u + feather_v) * 0.5, 1e-5);
+	float dist = (inside ? minDist : -minDist) / f;
+	return smoothstep(-1.0, 1.0, dist);
+}
+
+float4 PSMask(VertDataOut v_in) : TARGET
+{
+	float3 h_in = float3(v_in.screen_pos.x, v_in.screen_pos.y, 1.0);
+	float w_prime = dot(hom_row2.xyz, h_in);
+	if (abs(w_prime) < 1e-6) {
+		return float4(1.0, 1.0, 1.0, 1.0);
+	}
+
+	float2 uv = float2(dot(hom_row0.xyz, h_in), dot(hom_row1.xyz, h_in)) / w_prime;
+
+	float cov;
+	if (shape < 0.5) {
+		cov = RectCoverage(uv);
+	} else if (shape < 1.5) {
+		cov = CircleCoverage(uv);
+	} else {
+		cov = PenCoverage(uv);
+	}
+
+	if (invert > 0.5) {
+		cov = 1.0 - cov;
+	}
+
+	return float4(1.0, 1.0, 1.0, cov);
+}
+
+float4 PSComposite(VertDataOut v_in) : TARGET
+{
+	float4 color = image.Sample(textureSampler, v_in.uv);
+	float4 mask = mask_tex.Sample(textureSampler, v_in.uv);
+	// Composite is premultiplied; scale RGB and alpha by mask coverage.
+	color *= mask.r;
+	return color;
+}
+
+technique Mask
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSMask(v_in);
+	}
+}
+
+technique Composite
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSComposite(v_in);
+	}
+}

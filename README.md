@@ -1,6 +1,6 @@
 # Aeria Advanced Display untuk OBS Studio
 
-Plugin OBS untuk membuat **Virtual Canvas**, menyusun sumber secara berlapis, lalu memetakan hasilnya ke layer output/frame dengan *warping*, *mesh subdivision*, *frame masking*, dan projector multi-monitor. Dokumentasi ini disusun ulang dari source code aktual pada working tree `v0.3.4`, bukan dari README lama.
+Plugin OBS untuk membuat **Virtual Canvas**, menyusun sumber secara berlapis, lalu memetakan hasilnya ke layer output/frame dengan *warping*, *mesh subdivision*, *frame masking*, dan projector multi-monitor. Dokumentasi ini disusun ulang dari source code aktual pada working tree `v0.3.5`, bukan dari README lama.
 
 **Posisi singkat:** secara konsep, plugin ini mirip dengan fitur **Advanced Output** di Resolume Arena: konten disusun di satu canvas, dipotong menjadi beberapa area output, lalu dipetakan ke monitor/projector. Perbedaannya, alur ini disesuaikan penuh dengan OBS — hasil akhir tetap berupa source OBS biasa bernama `Advanced Display - <nama canvas>`, kanvas utama OBS tidak diubah, dan projector dibuka melalui API OBS.
 
@@ -13,7 +13,7 @@ Peta mentalnya:
 - **Homography/mesh** ≈ warp/keystone.
 - **ProjectorManager** ≈ pemetaan output ke monitor.
 
-> Catatan: `buildspec.json` dan `src/plugin-macros.h` saat ini menunjukkan versi `0.3.4`; `build_and_install.ps1` membaca versi langsung dari `buildspec.json`. README lama masih menyebut `v0.0.1` dan OBS 32/33+; klaim tersebut tidak lagi dipakai di sini.
+> Catatan: `buildspec.json` dan `src/plugin-macros.h` saat ini menunjukkan versi `0.3.5`; `build_and_install.ps1` membaca versi langsung dari `buildspec.json`. README lama masih menyebut `v0.0.1` dan OBS 32/33+; klaim tersebut tidak lagi dipakai di sini.
 
 ---
 
@@ -80,6 +80,20 @@ Fokus: merombak Canvas Source **TestCard** agar berfungsi seperti *Test Pattern 
 
 ---
 
+## Perubahan v0.3.5 — Output Masking (MSK)
+
+Fokus: **masking output-only** dengan bentuk bebas, tanpa mengganggu Canvas Input.
+
+- **Sumber baru `Output Masking (MSK)`** di panel Sources (submenu *Output Masking (MSK)*): **Rectangle**, **Circle**, dan **Pen Tool**. Source ini hanya memotong **Canvas Output**; di **Canvas Input** tidak muncul sama sekali.
+- **Bentuk & transform**: bentuk didefinisikan di ruang lokal `[0,1]²` lalu dipetakan lewat quad Output milik source, sehingga mendukung **Transform** (pindah/scale/rotate) dan **Edit Point** (tarik corner Rectangle/Circle atau titik Pen satu per satu).
+- **Invert** dan **Feather** per mask. Feather dihitung dalam piksel Canvas Output lalu dikonversi ke satuan lokal, jadi tetap konsisten saat mask di-scale.
+- **Beberapa mask digabung dengan irisan** (perkalian coverage): area yang bertumpuk tetap terpotong selama salah satu mask menutupinya. Mask baru otomatis diberi margin 10% agar efeknya langsung terlihat.
+- **Undo per langkah**: perubahan shape/feather/invert dan drag titik mask masing-masing tercatat (`Edit Output Mask` / `Move Mask Point`), sehingga satu undo tidak menghapus seluruh masking.
+- Mask disimpan melalui serializer (`output_mask`), ikut Export/Import Config.
+- **Feather Frame kini per sisi**: feather hanya melunak pada sisi yang benar-benar ter-mask. Garis putus-putus hijau juga hanya digambar pada sisi yang ter-mask.
+
+---
+
 ## Perubahan v0.3.4 — Penyempurnaan Frame Masking
 
 Fokus: memperbaiki pengalaman pengeditan masking tanpa mengubah format data.
@@ -143,21 +157,24 @@ Tipe sumber yang terdaftar di `SourceType`:
 | `3` | `Canvas` | Bawah | Virtual Canvas lain (feed Input/Output, v0.3.1) |
 | `4` | `ObsSource` | Bawah | Source OBS berdasarkan nama |
 | `5` | `TestCard` | Bawah | Test pattern generator per-Frame (v0.3.1) |
+| `6` | `OutputMask` | Bawah | Output Masking (MSK): Rectangle/Circle/Pen, hanya Canvas Output (v0.3.5) |
 
-Menu **+** pada *Canvas Sources* menyediakan Frame, TestCard, Program Out, submenu **Virtual Canvas** (canvas lain; pilih feed **Canvas Input**/`Canvas Output` di Sources Settings), submenu Scene, dan submenu Source. Source internal `aeria_advanceddisplay_canvas_source` sengaja disembunyikan dari submenu Source untuk mengurangi risiko recursive loop.
+Menu **+** pada *Canvas Sources* menyediakan Frame, TestCard, Program Out, submenu **Virtual Canvas** (canvas lain; pilih feed **Canvas Input**/`Canvas Output` di Sources Settings), submenu Scene, submenu Source, dan submenu **Output Masking (MSK)**. Source internal `aeria_advanceddisplay_canvas_source` sengaja disembunyikan dari submenu Source untuk mengurangi risiko recursive loop.
 
 Setiap sumber memiliki:
 
 - **Input transform**: `x`, `y`, `width`, `height`, `crop_left/top/right/bottom`, `rotation`, `flip_h`, `flip_v`, `opacity`; khusus Frame juga `mask_left/top/right/bottom`, `mask_invert`, dan `mask_feather` (v0.3.3+).
 - **Output transform** (terutama untuk Frame): `edit_mode`, `pos_x/y`, `width/height`, `scale_x/y`, `rotation`, `flip_h/v`, 4 corner point, `subdivisionX/Y`, dan `grid_points`.
+- **Output Masking** (`OutputMask`): `shape` (Rectangle/Circle/Pen), `invert`, `feather` (piksel Canvas Output), dan `points` (coordinate lokal 0..1 untuk Pen).
 - Status `visible` dan `locked`.
 
 ### Tab Canvas Input dan Canvas Output
 
 - **Canvas Input**: menampilkan komposit sumber; frame ditampilkan sebagai area potongan. Handle distribusi, rotasi, crop (non-Frame), masking Alt+drag (Frame), dan snapping tersedia di viewport. Area yang terpotong mask Frame ikut digelapkan sebagai preview.
 - **Canvas Output**: menampilkan hasil pemetaan frame.
-  - **Edit Point**: menarik 4 titik sudut atau titik grid.
-  - **Transform**: bounding box untuk posisi, skala, dan rotasi output.
+  - **Edit Point**: menarik 4 titik sudut atau titik grid. Untuk **Output Masking (MSK)**, titik yang bisa ditarik adalah corner bentuk Rectangle/Circle atau titik polygon Pen.
+  - **Transform**: bounding box untuk posisi, skala, dan rotasi output. Selection box MSK mengikuti bentuk mask (bukan selalu kotak), dan mask hanya bisa dipilih bila tidak ada Frame di bawah kursor.
+  - **Output Masking**: bentuk MSK mengalikan alpha hasil komposit Canvas Output (irisan bila lebih dari satu mask); Canvas Input tidak terpengaruh.
 
 Subdivision X/Y dapat diatur `1`–`32`. Nilai `> 1` memakai mesh; nilai `1` memakai homografi 4 titik.
 
@@ -423,10 +440,11 @@ Catatan schema:
 1. `CanvasSourceVideoRender` mengambil snapshot canvas dan memasang guard siklus.
 2. `RenderCanvasWithTexRender` membuat render target offscreen.
 3. Zona input dirender ke tekstur komposit. Crop memakai tekstur crop sementara per kedalaman; rotasi/flip memakai matriks OBS.
-4. Zona Frame mengambil UV dari `input.x/y/width/height`. Bila Frame punya masking (`HasFrameMask()`), komposit input di-render ulang ke tekstur ber-alpha mask lewat `frame_mask.effect` (inset + feather + invert), lalu tekstur itu yang di-warp. Kemudian:
+4. Zona Frame mengambil UV dari `input.x/y/width/height`. Bila Frame punya masking (`HasFrameMask()`), shader warp menghitung alpha mask langsung dari `mask_rect`, `mask_feather` (per sisi: kiri/atas/kanan/bawah), dan `mask_invert`; sisi tanpa inset memakai tepi keras. Kemudian:
    - subdivision `1x1` → inverse homography + `homography_warp.effect`;
    - subdivision `>1` → grid mesh + `mesh_warp.effect`;
    - tidak ada Frame → komposit langsung digambar penuh.
+4b. **Output Masking (MSK)**: bila ada source `OutputMask` yang terlihat, hasil komposit zona Frame dirender dulu ke texrender sementara, lalu mask coverage (putih × alpha per mask, dengan blend `ZERO/SRCALPHA`) dibangun di texrender lain. `output_mask.effect` mengalikan `image` dengan `mask.r` pada pass `Composite`, sehingga area di luar bentuk mask menjadi transparan. Hanya jalur **Canvas Output** (`CanvasSourceVideoRender`, `RenderCanvasOutputFeedTexture`, `RenderCanvasOutputPreview`) yang memanggil `RenderCanvasWithTexRender(..., applyOutputMask=true)`; `RenderCanvasInputPreview` tetap bersih.
 5. `InteractiveViewport` menampilkan:
    - tab Input: komponen input langsung dengan scissor ke batas canvas;
    - tab Output: pipeline lengkap lewat tekstur preview;

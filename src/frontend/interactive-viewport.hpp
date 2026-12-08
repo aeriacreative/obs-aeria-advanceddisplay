@@ -89,6 +89,7 @@ private:
         std::vector<int> selectedGridPts;
         int activePin = -1;
         int activeGrid = -1;
+        int activeMaskPoint = -1;
         bool marqueeActive = false;
         QRectF marqueeRect;
         CanvasViewTab activeTab = CanvasViewTab::Input;
@@ -139,6 +140,7 @@ private:
     HandleType HitTestInputHandles(const InputTransform& t, const QPointF& canvasPos, float handleSize, bool allowRotate) const;
     int HitTestCorners(const Point2D corners[4], const QPointF& canvasPos, float handleRadius) const;
     int HitTestGridPoints(const std::vector<Point2D>& pts, int sx, int sy, const QPointF& canvasPos, float handleRadius) const;
+    int HitTestMaskPenPoints(const CanvasSource& src, const QPointF& canvasPos, float handleRadius) const;
 
     obs_display_t* display_ = nullptr;
     bool destroying_ = false;
@@ -154,6 +156,7 @@ private:
     HandleType active_handle_ = HandleType::None;
     int active_pin_index_ = -1;
     int active_grid_index_ = -1;
+    int active_mask_point_index_ = -1;
     bool drag_undo_pushed_ = false;
     bool drag_moved_ = false;
     QPointF drag_start_widget_;
@@ -163,6 +166,7 @@ private:
 
     InputTransform orig_input_;
     OutputTransform orig_output_;
+    OutputMaskSettings orig_output_mask_;
     std::vector<std::pair<std::string, InputTransform>> orig_multi_inputs_;
     std::vector<std::pair<std::string, OutputTransform>> orig_multi_outputs_;
     QRectF orig_group_bbox_;
