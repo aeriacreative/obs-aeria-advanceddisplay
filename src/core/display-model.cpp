@@ -2,6 +2,7 @@
 #include "display-serializer.hpp"
 #include <algorithm>
 #include <cmath>
+#include <set>
 #include <obs.h>
 #include <obs-frontend-api.h>
 
@@ -103,6 +104,51 @@ namespace {
         return base + " " + std::to_string(idx);
     }
 
+    // Nama dasar mask ditentukan oleh bentuknya supaya penomoran selalu
+    // berurutan per tipe: "Mask Rect 1", "Mask Rect 2", dst.
+    std::string MaskBaseName(const CanvasSource& src) {
+        switch (src.output_mask.shape) {
+        case MaskShape::Circle:
+            return "Mask Circle";
+        case MaskShape::Rectangle:
+        case MaskShape::Pen:
+        default:
+            return "Mask Rect";
+        }
+    }
+
+    std::string NextUniqueMaskName(const VirtualCanvas& canvas, const std::string& base) {
+        std::string safeBase = base.empty() ? "Mask Rect" : base;
+        int idx = 1;
+        while (SourceNameExists(canvas, safeBase + " " + std::to_string(idx))) {
+            ++idx;
+        }
+        return safeBase + " " + std::to_string(idx);
+    }
+
+    // Rename semua mask lama agar penomoran selalu berurutan per bentuk, mis.
+    // "Mask Rect" (v0.3.6) -> "Mask Rect 1", "Mask Rect Copy" -> "Mask Rect 2".
+    void NormalizeMaskNames(VirtualCanvas& canvas) {
+        std::set<std::string> used;
+        for (const auto& s : canvas.sources) {
+            if (!IsOutputMaskType(s.type)) used.insert(s.name);
+        }
+
+        int rectIdx = 0;
+        int circleIdx = 0;
+        for (auto& s : canvas.sources) {
+            if (!IsOutputMaskType(s.type)) continue;
+            std::string base = MaskBaseName(s);
+            int& idx = (s.output_mask.shape == MaskShape::Circle) ? circleIdx : rectIdx;
+            std::string candidate;
+            do {
+                candidate = base + " " + std::to_string(++idx);
+            } while (used.count(candidate) > 0);
+            s.name = candidate;
+            used.insert(candidate);
+        }
+    }
+
     void QueryNativeSourceDimensions(const CanvasSource& cs, const VirtualCanvas& canvas, float& outW, float& outH) {
         outW = static_cast<float>(canvas.width);
         outH = static_cast<float>(canvas.height);
@@ -153,6 +199,9 @@ bool DisplayModel::LoadFromConfig(const DisplayConfig& config) {
     {
         std::lock_guard<std::recursive_mutex> lock(config_mutex_);
         config_ = config;
+        for (auto& canvas : config_.canvases) {
+            NormalizeMaskNames(canvas);
+        }
         if (config_.canvases.empty()) {
             // Keep the model valid when a config/import contains no canvases.
             // Do not index canvases[0] here: CreateDefaultConfig() also returns
@@ -392,6 +441,31 @@ bool DisplayModel::MoveCanvas(const std::string& id, int delta) {
     return false;
 }
 
+bool DisplayModel::MoveCanvasToIndex(const std::string& id, int targetIndex) {
+    int from = -1;
+    for (size_t i = 0; i < config_.canvases.size(); ++i) {
+        if (config_.canvases[i].id == id) { from = static_cast<int>(i); break; }
+    }
+    if (from < 0) return false;
+
+    const int count = static_cast<int>(config_.canvases.size());
+    // targetIndex is an insertion index in the original list (count = append).
+    int to = std::clamp(targetIndex, 0, count);
+    if (to == from || to == from + 1) return false;
+
+    PushUndoState("Reorder Canvas");
+    {
+        std::lock_guard<std::recursive_mutex> lock(config_mutex_);
+        VirtualCanvas tmp = std::move(config_.canvases[from]);
+        config_.canvases.erase(config_.canvases.begin() + from);
+        if (to > from) --to;
+        to = std::clamp(to, 0, static_cast<int>(config_.canvases.size()));
+        config_.canvases.insert(config_.canvases.begin() + to, std::move(tmp));
+    }
+    emit CanvasListChanged();
+    return true;
+}
+
 void DisplayModel::SetCanvasSize(const std::string& id, uint32_t w, uint32_t h) {
     bool changed = false;
     {
@@ -559,7 +633,11 @@ std::string DisplayModel::AddSource(const std::string& canvasId, SourceType type
         cs.type = type;
         cs.target_name = targetName;
 
-        if (!name.empty()) {
+        if (type == SourceType::OutputMask) {
+            // Nama mask selalu berurutan per bentuk: "Mask Rect 1", "Mask Circle 2", ...
+            cs.output_mask.shape = (name == "Mask Circle") ? MaskShape::Circle : MaskShape::Rectangle;
+            cs.name = NextUniqueMaskName(*canvas, MaskBaseName(cs));
+        } else if (!name.empty()) {
             cs.name = name;
         } else {
             switch (type) {
@@ -741,6 +819,44 @@ bool DisplayModel::MoveSource(const std::string& canvasId, const std::string& so
     return false;
 }
 
+bool DisplayModel::MoveSourceToIndex(const std::string& canvasId, const std::string& sourceId, int targetIndex) {
+    auto* canvas = GetCanvasById(canvasId);
+    if (!canvas) return false;
+
+    int from = -1;
+    for (size_t i = 0; i < canvas->sources.size(); ++i) {
+        if (canvas->sources[i].id == sourceId) { from = static_cast<int>(i); break; }
+    }
+    if (from < 0) return false;
+
+    // Keep Frames + masks in the upper zone and input sources in the lower zone.
+    size_t upperCount = UpperZoneCount(*canvas);
+    bool isUpper = IsOutputTransformType(canvas->sources[from].type);
+    int zoneStart = isUpper ? 0 : static_cast<int>(upperCount);
+    int zoneEnd = isUpper ? static_cast<int>(upperCount) : static_cast<int>(canvas->sources.size());
+    // targetIndex is an insertion index within the zone (zoneEnd = append).
+    int to = std::clamp(targetIndex, zoneStart, zoneEnd);
+    if (to == from || to == from + 1) return false;
+
+    PushUndoState("Reorder Source");
+    {
+        std::lock_guard<std::recursive_mutex> lock(config_mutex_);
+        canvas = GetCanvasById(canvasId);
+        if (!canvas) return false;
+        if (from >= static_cast<int>(canvas->sources.size())) return false;
+        to = std::clamp(to, 0, static_cast<int>(canvas->sources.size()));
+
+        CanvasSource tmp = std::move(canvas->sources[from]);
+        canvas->sources.erase(canvas->sources.begin() + from);
+        if (to > from) --to;
+        if (to < 0) to = 0;
+        if (to > static_cast<int>(canvas->sources.size())) to = static_cast<int>(canvas->sources.size());
+        canvas->sources.insert(canvas->sources.begin() + to, std::move(tmp));
+    }
+    emit SourceListChanged();
+    return true;
+}
+
 void DisplayModel::UpdateSourceInput(const std::string& canvasId, const std::string& sourceId, const InputTransform& input) {
     bool updated = false;
     {
@@ -840,6 +956,8 @@ std::string DisplayModel::DuplicateSource(const std::string& canvasId, const std
         dup.id = NextUniqueSourceId(*canvas);
         if (IsFrameType(dup.type)) {
             dup.name = NextDuplicateFrameName(*canvas, orig->name);
+        } else if (IsOutputMaskType(dup.type)) {
+            dup.name = NextUniqueMaskName(*canvas, MaskBaseName(dup));
         } else {
             dup.name = orig->name + " Copy";
         }
@@ -877,6 +995,8 @@ std::string DisplayModel::PasteSource(const std::string& canvasId) {
         pasted.id = NextUniqueSourceId(*canvas);
         if (IsFrameType(pasted.type)) {
             pasted.name = NextDuplicateFrameName(*canvas, copied_source_->name);
+        } else if (IsOutputMaskType(pasted.type)) {
+            pasted.name = NextUniqueMaskName(*canvas, MaskBaseName(pasted));
         } else {
             pasted.name = copied_source_->name + " Copy";
         }

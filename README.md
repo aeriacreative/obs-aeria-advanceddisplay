@@ -1,6 +1,6 @@
 # Aeria Advanced Display untuk OBS Studio
 
-Plugin OBS untuk membuat **Virtual Canvas**, menyusun sumber secara berlapis, lalu memetakan hasilnya ke layer output/frame dengan *warping*, *mesh subdivision*, *frame masking*, dan projector multi-monitor. Dokumentasi ini disusun ulang dari source code aktual pada working tree `v0.3.6`, bukan dari README lama.
+Plugin OBS untuk membuat **Virtual Canvas**, menyusun sumber secara berlapis, lalu memetakan hasilnya ke layer output/frame dengan *warping*, *mesh subdivision*, *frame masking*, dan projector multi-monitor. Dokumentasi ini disusun ulang dari source code aktual pada working tree `v0.3.7`, bukan dari README lama.
 
 **Posisi singkat:** secara konsep, plugin ini mirip dengan fitur **Advanced Output** di Resolume Arena: konten disusun di satu canvas, dipotong menjadi beberapa area output, lalu dipetakan ke monitor/projector. Perbedaannya, alur ini disesuaikan penuh dengan OBS — hasil akhir tetap berupa source OBS biasa bernama `Advanced Display - <nama canvas>`, kanvas utama OBS tidak diubah, dan projector dibuka melalui API OBS.
 
@@ -13,7 +13,7 @@ Peta mentalnya:
 - **Homography/mesh** ≈ warp/keystone.
 - **ProjectorManager** ≈ pemetaan output ke monitor.
 
-> Catatan: `buildspec.json` dan `src/plugin-macros.h` saat ini menunjukkan versi `0.3.6`; `build_and_install.ps1` membaca versi langsung dari `buildspec.json`. README lama masih menyebut `v0.0.1` dan OBS 32/33+; klaim tersebut tidak lagi dipakai di sini.
+> Catatan: `buildspec.json` dan `src/plugin-macros.h` saat ini menunjukkan versi `0.3.7`; `build_and_install.ps1` membaca versi langsung dari `buildspec.json`. README lama masih menyebut `v0.0.1` dan OBS 32/33+; klaim tersebut tidak lagi dipakai di sini.
 
 ---
 
@@ -44,7 +44,7 @@ Fokus: membereskan temuan T3–T9.
 ### Improvisasi (v0.3.0)
 
 - **Frame terkunci saat Edit Point di Canvas Output** — saat tab **Canvas Output** berada di mode **Edit Point**, badan frame tidak bisa digeser dengan drag (fokus ke pengeditan titik sudut/subdivision). Di mode **Transform**, frame tetap bisa digeser; seleksi dan handle resize/rotate berfungsi di kedua mode.
-- **Tombol Reset Subdivision** — tombol baru di panel **Sources Settings**, tepat di bawah **Reset Perspective**. Fungsinya mengembalikan titik-titik subdivision ke posisi default (interpolasi bilinear dari corner) tanpa mengubah perspective maupun jumlah subdivision; berguna untuk membatalkan pengeditan titik mesh yang keliru.
+- **Tombol Reset Subdivision** — tombol baru di panel **Sources Settings**, tepat di bawah **Reset Perspective**. Fungsinya mengembalikan titik-titik subdivision ke posisi default (interpolasi homografi dari corner, sama dengan render 1x1) tanpa mengubah perspective maupun jumlah subdivision; berguna untuk membatalkan pengeditan titik mesh yang keliru.
 
 ---
 
@@ -77,6 +77,21 @@ Fokus: merombak Canvas Source **TestCard** agar berfungsi seperti *Test Pattern 
 - **Virtual Canvas sebagai sumber** — menu **Virtual Canvas** di Add source; memilih canvas lain sebagai input (pengaturan seperti Program Out/Scene, plus pilihan **Canvas Feed**: `Canvas Input` (default) atau `Canvas Output`).
 - **UI full Bahasa Inggris** (label, tooltip, judul dialog).
 - Teks kredit di bawah editor: teks putih tipis **bisa diklik** (membuka github.com/aeriacreative).
+
+---
+
+## Perubahan v0.3.7 — Penomoran MSK, edit titik, dan drag & drop
+
+Fokus: menyempurnakan Output Masking dan pengurutan daftar, serta memperbaiki geometri subdivision.
+
+- **Label disederhanakan**: menu dan judul panel menjadi **Output Masking** (tanpa akhiran `(MSK)`).
+- **Freeform dihapus**: pilihan bentuk kini hanya **Rectangle** dan **Circle**. Rectangle memakai model polygon penuh, jadi kebutuhan bentuk bebas tetap terpenuhi.
+- **Penomoran mask berurutan per bentuk**: mask baru, duplikat, dan paste selalu dinamai `Mask Rect 1`, `Mask Rect 2`, … atau `Mask Circle 1`, `Mask Circle 2`, … (tidak pernah `Mask Rect Copy`).
+- **MSK selalu bisa dipilih**: klik di dekat tepi mask tetap memilih mask walau posisinya berada di bawah Frame. Interior mask tidak memblokir pemilihan Frame.
+- **Titik polygon bebas**: di mode Edit Point, klik dua kali di dekat garis tepi mask menambah titik baru (untuk Rectangle), dan titik tersebut bebas digeser ke mana saja. Seleksi multi-titik memakai Shift/Ctrl.
+- **Hapus titik lewat klik kanan**: klik kanan pada satu titik (atau pada seleksi multi-titik) menampilkan aksi **Delete Point** / **Delete N Points**. Titik minimum yang tersisa adalah 3.
+- **Drag & drop daftar**: **Virtual Canvas** dan kedua daftar **Canvas Sources** (zona Frame/MSK dan zona input) bisa diurutkan dengan drag & drop seperti daftar standar OBS. Urutan tetap dijaga per zona.
+- **Subdivision tidak lagi menggeser/melonjongkan preview**: titik kontrol mesh dihitung dengan homografi yang sama dengan render 1x1, dan grid lama hasil interpolasi bilinear dimigrasikan otomatis saat config dimuat. Layar uji lingkaran tetap bulat setelah subdivision diaktifkan.
 
 ---
 
@@ -170,7 +185,7 @@ Tipe sumber yang terdaftar di `SourceType`:
 | `3` | `Canvas` | Bawah | Virtual Canvas lain (feed Input/Output, v0.3.1) |
 | `4` | `ObsSource` | Bawah | Source OBS berdasarkan nama |
 | `5` | `TestCard` | Bawah | Test pattern generator per-Frame (v0.3.1) |
-| `6` | `OutputMask` | Atas (bersama Frame) | Output Masking (MSK): Rectangle/Circle/Freeform, hanya Canvas Output (v0.3.5+) |
+| `6` | `OutputMask` | Atas (bersama Frame) | Output Masking: Rectangle/Circle, hanya Canvas Output (v0.3.5+) |
 
 Menu **+** pada *Canvas Sources* menyediakan Frame, TestCard, Program Out, submenu **Virtual Canvas** (canvas lain; pilih feed **Canvas Input**/`Canvas Output` di Sources Settings), submenu Scene, submenu Source, dan submenu **Output Masking (MSK)**. Source internal `aeria_advanceddisplay_canvas_source` sengaja disembunyikan dari submenu Source untuk mengurangi risiko recursive loop.
 
@@ -178,14 +193,14 @@ Setiap sumber memiliki:
 
 - **Input transform**: `x`, `y`, `width`, `height`, `crop_left/top/right/bottom`, `rotation`, `flip_h`, `flip_v`, `opacity`; khusus Frame juga `mask_left/top/right/bottom`, `mask_invert`, dan `mask_feather` (v0.3.3+).
 - **Output transform** (terutama untuk Frame): `edit_mode`, `pos_x/y`, `width/height`, `scale_x/y`, `rotation`, `flip_h/v`, 4 corner point, `subdivisionX/Y`, dan `grid_points`.
-- **Output Masking** (`OutputMask`): `shape` (Rectangle/Circle/Freeform), `invert`, `feather` (piksel Canvas Output), dan `points` (coordinate lokal 0..1 untuk Freeform).
+- **Output Masking** (`OutputMask`): `shape` (Rectangle/Circle), `invert`, `feather` (piksel Canvas Output), dan `points` (koordinat lokal 0..1 untuk polygon Rectangle).
 - Status `visible` dan `locked`.
 
 ### Tab Canvas Input dan Canvas Output
 
 - **Canvas Input**: menampilkan komposit sumber; frame ditampilkan sebagai area potongan. Handle distribusi, rotasi, crop (non-Frame), masking Alt+drag (Frame), dan snapping tersedia di viewport. Area yang terpotong mask Frame ikut digelapkan sebagai preview.
 - **Canvas Output**: menampilkan hasil pemetaan frame.
-  - **Edit Point**: menarik 4 titik sudut atau titik grid. Untuk **Output Masking (MSK)**, titik yang bisa ditarik adalah corner bentuk Rectangle/Circle atau titik polygon Freeform; klik dua kali di dekat garis Freeform menambah titik baru.
+  - **Edit Point**: menarik 4 titik sudut atau titik grid. Untuk **Output Masking**, titik yang bisa ditarik adalah titik polygon Rectangle (termasuk titik tambahan) atau corner quad Circle; klik dua kali di dekat garis Rectangle menambah titik baru.
   - **Transform**: bounding box untuk posisi, skala, dan rotasi output. Selection box MSK mengikuti bentuk mask (bukan selalu kotak), dan mask hanya bisa dipilih bila tidak ada Frame di bawah kursor.
   - **Output Masking**: bentuk MSK mengalikan alpha hasil komposit Canvas Output (irisan bila lebih dari satu mask); Canvas Input tidak terpengaruh.
 
@@ -341,8 +356,8 @@ Skrip melakukan:
 
 Versi ZIP yang dihasilkan working tree ini:
 
-- `aeria-advanceddisplay-v0.3.4-windows-x64.zip`
-- `aeria-advanceddisplay-v0.3.4-programdata-x64.zip`
+- `aeria-advanceddisplay-v0.3.7-windows-x64.zip`
+- `aeria-advanceddisplay-v0.3.7-programdata-x64.zip`
 
 ### Path instalasi
 

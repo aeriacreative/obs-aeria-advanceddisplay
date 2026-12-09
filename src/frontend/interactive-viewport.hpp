@@ -87,6 +87,7 @@ private:
         std::vector<std::string> selectedIds;
         std::vector<int> selectedCorners;
         std::vector<int> selectedGridPts;
+        std::vector<int> selectedMaskPts;
         int activePin = -1;
         int activeGrid = -1;
         int activeMaskPoint = -1;
@@ -174,6 +175,7 @@ private:
     std::string last_point_source_id_;
     std::set<int> selected_corner_indices_;
     std::set<int> selected_grid_indices_;
+    std::set<int> selected_mask_point_indices_;
 
     bool marquee_active_ = false;
     bool marquee_additive_ = false;

@@ -13,6 +13,8 @@
 #include <QCursor>
 #include <QShortcut>
 #include <QKeySequence>
+#include <QDropEvent>
+#include <functional>
 #include <obs-frontend-api.h>
 #include <algorithm>
 #include <cstring>
@@ -20,6 +22,32 @@
 namespace AeriaDisplay {
 
 namespace {
+
+// QListWidget yang melaporkan baris sumber/tujuan saat item di-drag & drop.
+class ReorderableListWidget : public QListWidget {
+public:
+    std::function<void(int fromRow, int toRow)> onReorder;
+
+    explicit ReorderableListWidget(QWidget* parent = nullptr) : QListWidget(parent) {}
+
+protected:
+    void dropEvent(QDropEvent* event) override {
+        if (!onReorder || event->source() != this) {
+            event->ignore();
+            return;
+        }
+        int from = currentRow();
+        int to = count();
+        QModelIndex idx = indexAt(event->position().toPoint());
+        if (idx.isValid()) {
+            QRect r = visualRect(idx);
+            to = idx.row();
+            if (event->position().y() > r.center().y()) ++to;
+        }
+        if (from >= 0 && from != to) onReorder(from, to);
+        event->acceptProposedAction();
+    }
+};
 
 void SyncModelFromLists(QListWidget* activeList, QListWidget* otherList,
                         QListWidget* framesList, QListWidget* inputsList, bool& updating) {
@@ -186,10 +214,24 @@ void SourcesListWidget::SetupUI() {
     mainLayout->addWidget(titleLabel_);
 
     // Upper Zone: FRAMES (inherits active OBS theme)
-    framesList_ = new QListWidget(this);
+    auto* framesReorder = new ReorderableListWidget(this);
+    framesList_ = framesReorder;
     framesList_->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    framesList_->setDragDropMode(QAbstractItemView::InternalMove);
+    framesList_->setDefaultDropAction(Qt::MoveAction);
+    framesList_->setDropIndicatorShown(true);
+    framesList_->setDragEnabled(true);
+    framesList_->setAcceptDrops(true);
     framesList_->viewport()->installEventFilter(this);
     framesList_->setContextMenuPolicy(Qt::CustomContextMenu);
+    framesReorder->onReorder = [this](int from, int to) {
+        auto* canvas = DisplayModel::Instance().GetActiveCanvas();
+        if (!canvas || from < 0 || from >= framesList_->count()) return;
+        auto* it = framesList_->item(from);
+        if (!it) return;
+        std::string sid = it->data(Qt::UserRole).toString().toStdString();
+        DisplayModel::Instance().MoveSourceToIndex(canvas->id, sid, to);
+    };
     connect(framesList_, &QListWidget::itemSelectionChanged, this, [this]() {
         SyncModelFromLists(framesList_, inputsList_, framesList_, inputsList_, updating_);
     });
@@ -197,10 +239,26 @@ void SourcesListWidget::SetupUI() {
     connect(framesList_, &QListWidget::customContextMenuRequested, this, &SourcesListWidget::OnFramesContextMenu);
 
     // Lower Zone: INPUT SOURCES (inherits active OBS theme)
-    inputsList_ = new QListWidget(this);
+    auto* inputsReorder = new ReorderableListWidget(this);
+    inputsList_ = inputsReorder;
     inputsList_->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    inputsList_->setDragDropMode(QAbstractItemView::InternalMove);
+    inputsList_->setDefaultDropAction(Qt::MoveAction);
+    inputsList_->setDropIndicatorShown(true);
+    inputsList_->setDragEnabled(true);
+    inputsList_->setAcceptDrops(true);
     inputsList_->viewport()->installEventFilter(this);
     inputsList_->setContextMenuPolicy(Qt::CustomContextMenu);
+    inputsReorder->onReorder = [this](int from, int to) {
+        auto* canvas = DisplayModel::Instance().GetActiveCanvas();
+        if (!canvas || from < 0 || from >= inputsList_->count()) return;
+        auto* it = inputsList_->item(from);
+        if (!it) return;
+        std::string sid = it->data(Qt::UserRole).toString().toStdString();
+        // Lower zone starts after all upper-zone rows in the model.
+        int target = framesList_->count() + to;
+        DisplayModel::Instance().MoveSourceToIndex(canvas->id, sid, target);
+    };
     connect(inputsList_, &QListWidget::itemSelectionChanged, this, [this]() {
         SyncModelFromLists(inputsList_, framesList_, framesList_, inputsList_, updating_);
     });
@@ -324,8 +382,8 @@ void SourcesListWidget::PopulateAddMenu(QMenu* menu) {
         DisplayModel::Instance().AddSource(cid, SourceType::Frame);
     });
 
-    // 1a. Output Masking (MSK) — hanya memotong Canvas Output.
-    auto* maskSub = menu->addMenu("Output Masking (MSK)");
+    // 1a. Output Masking — hanya memotong Canvas Output.
+    auto* maskSub = menu->addMenu("Output Masking");
     maskSub->addAction("Rectangle", [this, cid = canvas->id]() {
         std::string id = DisplayModel::Instance().AddSource(cid, SourceType::OutputMask, "Mask Rect");
         auto* c = DisplayModel::Instance().GetCanvasById(cid);
@@ -343,17 +401,6 @@ void SourcesListWidget::PopulateAddMenu(QMenu* menu) {
         if (s) {
             OutputMaskSettings om = s->output_mask;
             om.shape = MaskShape::Circle;
-            DisplayModel::Instance().UpdateOutputMaskSettings(cid, id, om);
-        }
-    });
-    maskSub->addAction("Freeform", [this, cid = canvas->id]() {
-        std::string id = DisplayModel::Instance().AddSource(cid, SourceType::OutputMask, "Mask Freeform");
-        auto* c = DisplayModel::Instance().GetCanvasById(cid);
-        auto* s = c ? DisplayModel::Instance().GetSourceById(cid, id) : nullptr;
-        if (s) {
-            OutputMaskSettings om = s->output_mask;
-            om.shape = MaskShape::Pen;
-            om.ResetPenPoints();
             DisplayModel::Instance().UpdateOutputMaskSettings(cid, id, om);
         }
     });

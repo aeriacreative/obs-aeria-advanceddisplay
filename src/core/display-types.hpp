@@ -181,6 +181,61 @@ struct OutputTransform {
         height = maxY - minY;
     }
 
+    // Maps a normalized local coordinate (u,v) in [0,1]^2 through the
+    // projective transform defined by corners[0..3] (TL, TR, BR, BL).
+    // Using the true homography (instead of bilinear interpolation) keeps the
+    // subdivided mesh identical to the 1x1 inverse-homography render path, so
+    // enabling subdivision no longer shifts or stretches the preview.
+    Point2D HomographyPoint(float u, float v) const {
+        const Point2D& q0 = corners[0];
+        const Point2D& q1 = corners[1];
+        const Point2D& q2 = corners[2];
+        const Point2D& q3 = corners[3];
+
+        double dx1 = static_cast<double>(q1.x - q2.x);
+        double dx2 = static_cast<double>(q3.x - q2.x);
+        double dx3 = static_cast<double>(q0.x - q1.x + q2.x - q3.x);
+        double dy1 = static_cast<double>(q1.y - q2.y);
+        double dy2 = static_cast<double>(q3.y - q2.y);
+        double dy3 = static_cast<double>(q0.y - q1.y + q2.y - q3.y);
+
+        double g = 0.0, h = 0.0;
+        bool perspective = (std::fabs(dx3) > 1e-6 || std::fabs(dy3) > 1e-6);
+        if (perspective) {
+            double den = dx1 * dy2 - dx2 * dy1;
+            if (std::fabs(den) > 1e-9) {
+                g = (dx3 * dy2 - dx2 * dy3) / den;
+                h = (dx1 * dy3 - dx3 * dy1) / den;
+            } else {
+                perspective = false;
+            }
+        }
+
+        double du = u;
+        double dv = v;
+        if (perspective) {
+            double a = static_cast<double>(q1.x - q0.x) + g * q1.x;
+            double b = static_cast<double>(q3.x - q0.x) + h * q3.x;
+            double c = q0.x;
+            double d = static_cast<double>(q1.y - q0.y) + g * q1.y;
+            double e = static_cast<double>(q3.y - q0.y) + h * q3.y;
+            double f = q0.y;
+            double w = g * du + h * dv + 1.0;
+            if (std::fabs(w) > 1e-9) {
+                return Point2D(static_cast<float>((a * du + b * dv + c) / w),
+                               static_cast<float>((d * du + e * dv + f) / w));
+            }
+        }
+
+        // Fallback (affine/parallelogram): exact bilinear interpolation.
+        Point2D leftEdge(q0.x * (1.0f - v) + q3.x * v,
+                         q0.y * (1.0f - v) + q3.y * v);
+        Point2D rightEdge(q1.x * (1.0f - v) + q2.x * v,
+                          q1.y * (1.0f - v) + q2.y * v);
+        return Point2D(leftEdge.x * (1.0f - u) + rightEdge.x * u,
+                       leftEdge.y * (1.0f - u) + rightEdge.y * u);
+    }
+
     void RebuildGridPoints() {
         int cols = subdivisionX;
         int rows = subdivisionY;
@@ -192,29 +247,47 @@ struct OutputTransform {
         grid_points.clear();
         grid_points.reserve(colPts * rowPts);
 
-        // Bilinear interpolation across the 4 corners:
-        // C0=TL, C1=TR, C2=BR, C3=BL
+        // Projective interpolation across the 4 corners: grid control points
+        // sit on the same homography used by the 1x1 render path.
         for (int row = 0; row < rowPts; ++row) {
             float v = static_cast<float>(row) / static_cast<float>(rows);
-            // Top to bottom interpolation along left and right edges
-            Point2D leftEdge(
-                corners[0].x * (1.0f - v) + corners[3].x * v,
-                corners[0].y * (1.0f - v) + corners[3].y * v
-            );
-            Point2D rightEdge(
-                corners[1].x * (1.0f - v) + corners[2].x * v,
-                corners[1].y * (1.0f - v) + corners[2].y * v
-            );
-
             for (int col = 0; col < colPts; ++col) {
                 float u = static_cast<float>(col) / static_cast<float>(cols);
-                Point2D p(
-                    leftEdge.x * (1.0f - u) + rightEdge.x * u,
-                    leftEdge.y * (1.0f - u) + rightEdge.y * u
-                );
-                grid_points.push_back(p);
+                grid_points.push_back(HomographyPoint(u, v));
             }
         }
+    }
+
+    // Detects grids that still use the old bilinear default positions (no manual
+    // mesh edits) so they can be migrated to the projective layout on load.
+    bool GridMatchesBilinearDefault() const {
+        int cols = std::max(1, subdivisionX);
+        int rows = std::max(1, subdivisionY);
+        int colPts = cols + 1;
+        int rowPts = rows + 1;
+        if (static_cast<int>(grid_points.size()) != colPts * rowPts) return false;
+
+        for (int row = 0; row < rowPts; ++row) {
+            float v = static_cast<float>(row) / static_cast<float>(rows);
+            Point2D leftEdge(corners[0].x * (1.0f - v) + corners[3].x * v,
+                             corners[0].y * (1.0f - v) + corners[3].y * v);
+            Point2D rightEdge(corners[1].x * (1.0f - v) + corners[2].x * v,
+                              corners[1].y * (1.0f - v) + corners[2].y * v);
+            for (int col = 0; col < colPts; ++col) {
+                float u = static_cast<float>(col) / static_cast<float>(cols);
+                Point2D p(leftEdge.x * (1.0f - u) + rightEdge.x * u,
+                          leftEdge.y * (1.0f - u) + rightEdge.y * u);
+                const Point2D& g = grid_points[row * colPts + col];
+                if (std::fabs(g.x - p.x) > 0.5f || std::fabs(g.y - p.y) > 0.5f) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    void MigrateGridToHomography() {
+        if (GridMatchesBilinearDefault()) RebuildGridPoints();
     }
 
     // Interpolate existing grid into a new subdivision size (arrow-key increment).
@@ -226,16 +299,21 @@ struct OutputTransform {
         if (newSy < 1) newSy = 1;
         int oldSx = subdivisionX < 1 ? 1 : subdivisionX;
         int oldSy = subdivisionY < 1 ? 1 : subdivisionY;
+
+        // From a baseline (or an unedited bilinear grid) there are no manual
+        // control-point edits to preserve. Rebuild directly from the projective
+        // transform so the subdivided mesh exactly matches the pre-subdivision
+        // geometry (no shifting / oval distortion).
+        if ((oldSx == 1 && oldSy == 1) || GridMatchesBilinearDefault()) {
+            subdivisionX = newSx;
+            subdivisionY = newSy;
+            subdivision  = newSx;
+            RebuildGridPoints();
+            return true;
+        }
+
         int oldColPts = oldSx + 1;
         int oldRowPts = oldSy + 1;
-
-        // If the existing grid is a 1x1 (4 corner points), re-build it from
-        // the current corners[] so any perspective drag is reflected correctly
-        // before we interpolate into the larger grid.
-        if (oldSx == 1 && oldSy == 1) {
-            // Temporarily rebuild to sync grid_points from corners
-            RebuildGridPoints();  // fills 4 pts from corners[]
-        }
 
         if (static_cast<int>(grid_points.size()) != oldColPts * oldRowPts)
             return false;
@@ -285,18 +363,32 @@ struct OutputTransform {
 enum class MaskShape {
     Rectangle = 0,
     Circle = 1,
+    // Legacy freeform polygon. Not offered in the UI anymore; old projects are
+    // migrated to Rectangle (which now supports arbitrary polygon points).
     Pen = 2
 };
 
 // Pengaturan Output Masking. Bentuk didefinisikan dalam ruang lokal [0,1]^2
 // lalu dipetakan ke Canvas Output memakai quad OutputTransform milik source.
+// Rectangle memakai `points` sebagai polygon bebas (4 titik utama + titik
+// tambahan hasil double-click pada tepi). Circle dirender sebagai elips.
 struct OutputMaskSettings {
     MaskShape shape = MaskShape::Rectangle;
     bool invert = false;
     float feather = 0.0f; // piksel Canvas Output
-    // Titik polygon untuk Freeform (MaskShape::Pen), koordinat lokal 0..1.
+    // Titik polygon lokal 0..1. Untuk Rectangle berisi minimal 4 titik sudut.
     std::vector<Point2D> points;
 
+    void ResetRectPoints() {
+        points = {
+            Point2D(0.0f, 0.0f),
+            Point2D(1.0f, 0.0f),
+            Point2D(1.0f, 1.0f),
+            Point2D(0.0f, 1.0f)
+        };
+    }
+
+    // Legacy: dipakai oleh Freeform lama sebelum digabung ke Rectangle.
     void ResetPenPoints() {
         points = {
             Point2D(0.50f, 0.04f),
@@ -307,8 +399,10 @@ struct OutputMaskSettings {
     }
 
     void EnsureValid() {
-        if (shape == MaskShape::Pen && points.size() < 3) {
-            ResetPenPoints();
+        if (shape == MaskShape::Circle) return;
+        if (points.size() < 3) {
+            if (shape == MaskShape::Pen) ResetPenPoints();
+            else ResetRectPoints();
         }
     }
 };

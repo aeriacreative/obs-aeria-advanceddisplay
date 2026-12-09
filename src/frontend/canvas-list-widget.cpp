@@ -8,8 +8,39 @@
 #include <QMenu>
 #include <QShortcut>
 #include <QKeySequence>
+#include <QDropEvent>
+#include <functional>
 
 namespace AeriaDisplay {
+
+namespace {
+
+class ReorderableCanvasListWidget : public QListWidget {
+public:
+    std::function<void(int fromRow, int toRow)> onReorder;
+
+    explicit ReorderableCanvasListWidget(QWidget* parent = nullptr) : QListWidget(parent) {}
+
+protected:
+    void dropEvent(QDropEvent* event) override {
+        if (!onReorder || event->source() != this) {
+            event->ignore();
+            return;
+        }
+        int from = currentRow();
+        int to = count();
+        QModelIndex idx = indexAt(event->position().toPoint());
+        if (idx.isValid()) {
+            QRect r = visualRect(idx);
+            to = idx.row();
+            if (event->position().y() > r.center().y()) ++to;
+        }
+        if (from >= 0 && from != to) onReorder(from, to);
+        event->acceptProposedAction();
+    }
+};
+
+} // namespace
 
 CanvasListWidget::CanvasListWidget(QWidget* parent) : QWidget(parent) {
     SetupUI();
@@ -31,8 +62,21 @@ void CanvasListWidget::SetupUI() {
     mainLayout->addWidget(titleLabel_);
 
     // List Widget (inherits active OBS theme)
-    listWidget_ = new QListWidget(this);
+    auto* reorderList = new ReorderableCanvasListWidget(this);
+    listWidget_ = reorderList;
+    listWidget_->setDragDropMode(QAbstractItemView::InternalMove);
+    listWidget_->setDefaultDropAction(Qt::MoveAction);
+    listWidget_->setDropIndicatorShown(true);
+    listWidget_->setDragEnabled(true);
+    listWidget_->setAcceptDrops(true);
     listWidget_->setContextMenuPolicy(Qt::CustomContextMenu);
+    reorderList->onReorder = [this](int from, int to) {
+        if (from < 0 || from >= listWidget_->count()) return;
+        auto* it = listWidget_->item(from);
+        if (!it) return;
+        std::string cid = it->data(Qt::UserRole).toString().toStdString();
+        DisplayModel::Instance().MoveCanvasToIndex(cid, to);
+    };
     connect(listWidget_, &QListWidget::itemSelectionChanged, this, &CanvasListWidget::OnItemSelectionChanged);
     connect(listWidget_, &QListWidget::itemDoubleClicked, this, &CanvasListWidget::OnItemDoubleClicked);
     connect(listWidget_, &QListWidget::customContextMenuRequested, this, &CanvasListWidget::OnContextMenu);

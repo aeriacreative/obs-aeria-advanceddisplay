@@ -39,6 +39,7 @@ public:
     std::string PasteCanvas();
     bool HasCopiedCanvas() const { return copied_canvas_.has_value(); }
     bool MoveCanvas(const std::string& id, int delta); // -1 up, +1 down
+    bool MoveCanvasToIndex(const std::string& id, int targetIndex);
     void SetCanvasSize(const std::string& id, uint32_t w, uint32_t h);
     void SetCanvasProjectorMonitor(const std::string& id, int monitorIndex);
     void SetCanvasWindowProjector(const std::string& id, bool open);
@@ -63,6 +64,7 @@ public:
     std::string PasteSource(const std::string& canvasId);
     bool HasCopiedSource() const { return copied_source_.has_value(); }
     bool MoveSource(const std::string& canvasId, const std::string& sourceId, int delta);
+    bool MoveSourceToIndex(const std::string& canvasId, const std::string& sourceId, int targetIndex);
 
     void SetSourceVisible(const std::string& canvasId, const std::string& sourceId, bool visible);
     void SetSourceLocked(const std::string& canvasId, const std::string& sourceId, bool locked);

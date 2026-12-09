@@ -163,17 +163,11 @@ namespace {
         return poly;
     }
 
-    // Peta local UV mask [0,1] -> Canvas Output (bilinear atas 4 corner).
+    // Peta local UV mask [0,1] -> Canvas Output memakai homografi quad yang sama
+    // dengan shader, sehingga outline/pin selalu cocok dengan hasil render.
     QPointF OutputMaskLocalToCanvas(const OutputTransform& out, float u, float v) {
-        const Point2D& c0 = out.corners[0]; // TL
-        const Point2D& c1 = out.corners[1]; // TR
-        const Point2D& c2 = out.corners[2]; // BR
-        const Point2D& c3 = out.corners[3]; // BL
-        float x = c0.x * (1.0f - u) * (1.0f - v) + c1.x * u * (1.0f - v) +
-                  c3.x * (1.0f - u) * v + c2.x * u * v;
-        float y = c0.y * (1.0f - u) * (1.0f - v) + c1.y * u * (1.0f - v) +
-                  c3.y * (1.0f - u) * v + c2.y * u * v;
-        return QPointF(x, y);
+        Point2D p = out.HomographyPoint(u, v);
+        return QPointF(p.x, p.y);
     }
 
     QPointF OutputMaskLocalToCanvas(const OutputTransform& out, const Point2D& local) {
@@ -182,11 +176,7 @@ namespace {
 
     QPolygonF OutputMaskPolygon(const CanvasSource& src) {
         QPolygonF poly;
-        if (src.output_mask.shape == MaskShape::Pen) {
-            for (const auto& p : src.output_mask.points) {
-                poly << OutputMaskLocalToCanvas(src.output, p);
-            }
-        } else if (src.output_mask.shape == MaskShape::Circle) {
+        if (src.output_mask.shape == MaskShape::Circle) {
             constexpr int kSegments = 64;
             for (int i = 0; i < kSegments; ++i) {
                 float a = static_cast<float>(i) * 2.0f * 3.14159265358979f / kSegments;
@@ -195,13 +185,38 @@ namespace {
                 poly << OutputMaskLocalToCanvas(src.output, u, v);
             }
         } else {
-            poly = FrameOutputPolygon(src.output);
+            OutputMaskSettings om = src.output_mask;
+            om.EnsureValid();
+            for (const auto& p : om.points) {
+                poly << OutputMaskLocalToCanvas(src.output, p);
+            }
         }
         return poly;
     }
 
     QPolygonF SourceOutputPolygon(const CanvasSource& src) {
         return IsOutputMaskType(src.type) ? OutputMaskPolygon(src) : FrameOutputPolygon(src.output);
+    }
+
+    float DistanceToSegment(const QPointF& p, const QPointF& a, const QPointF& b) {
+        QPointF ab = b - a;
+        double len2 = ab.x() * ab.x() + ab.y() * ab.y();
+        double t = 0.0;
+        if (len2 > 1e-9) {
+            t = ((p.x() - a.x()) * ab.x() + (p.y() - a.y()) * ab.y()) / len2;
+            t = std::clamp(t, 0.0, 1.0);
+        }
+        QPointF proj = a + ab * t;
+        return static_cast<float>(std::hypot(p.x() - proj.x(), p.y() - proj.y()));
+    }
+
+    bool IsNearPolygonEdge(const QPolygonF& poly, const QPointF& p, float radius) {
+        int n = poly.size();
+        if (n < 2) return false;
+        for (int i = 0; i < n; ++i) {
+            if (DistanceToSegment(p, poly[i], poly[(i + 1) % n]) <= radius) return true;
+        }
+        return false;
     }
 
     bool IsIdInList(const std::vector<std::string>& ids, const std::string& id) {
@@ -880,6 +895,7 @@ void InteractiveViewport::SyncRenderState() {
         }
         render_state_.selectedCorners.assign(selected_corner_indices_.begin(), selected_corner_indices_.end());
         render_state_.selectedGridPts.assign(selected_grid_indices_.begin(), selected_grid_indices_.end());
+        render_state_.selectedMaskPts.assign(selected_mask_point_indices_.begin(), selected_mask_point_indices_.end());
         render_state_.activePin = active_pin_index_;
         render_state_.activeGrid = active_grid_index_;
         render_state_.activeMaskPoint = active_mask_point_index_;
@@ -1446,11 +1462,12 @@ void InteractiveViewport::RenderOnGraphicsThread(uint32_t cx, uint32_t cy) {
             // MSK edit point pins.
             for (auto* mask : selectedOutMasks) {
                 if (mask->id != st.selectedId || mask->locked) continue;
-                if (mask->output_mask.shape == MaskShape::Pen) {
+                if (mask->output_mask.shape != MaskShape::Circle) {
                     int nPts = static_cast<int>(mask->output_mask.points.size());
                     for (int i = 0; i < nPts; ++i) {
                         QPointF pt = OutputMaskLocalToCanvas(mask->output, mask->output_mask.points[i]);
-                        bool isPtSel = (st.activeMaskPoint == i);
+                        bool isPtSel = (st.activeMaskPoint == i) ||
+                                       (std::find(st.selectedMaskPts.begin(), st.selectedMaskPts.end(), i) != st.selectedMaskPts.end());
                         if (isPtSel) {
                             DrawCircleGPU(pt, 5.5f * pxToCanvas, QColor(255, 255, 255),
                                           QColor(255, 190, 60), 1.5f * pxToCanvas);
@@ -1686,14 +1703,17 @@ void InteractiveViewport::keyPressEvent(QKeyEvent* event) {
             active_handle_ = HandleType::None;
             active_pin_index_ = -1;
             active_grid_index_ = -1;
+            active_mask_point_index_ = -1;
             marquee_active_ = false;
             active_snap_x_.clear();
             active_snap_y_.clear();
             setCursor((is_space_down_ || is_hand_tool_mode_) ? Qt::OpenHandCursor : Qt::ArrowCursor);
             SyncRenderState();
-        } else if (!selected_corner_indices_.empty() || !selected_grid_indices_.empty()) {
+        } else if (!selected_corner_indices_.empty() || !selected_grid_indices_.empty() ||
+                   !selected_mask_point_indices_.empty()) {
             selected_corner_indices_.clear();
             selected_grid_indices_.clear();
+            selected_mask_point_indices_.clear();
             SyncRenderState();
         } else {
             DisplayModel::Instance().ClearSelection();
@@ -2160,23 +2180,51 @@ void InteractiveViewport::mousePressEvent(QMouseEvent* event) {
                     }
                 }
             } else if (selSrc && IsOutputMaskType(selSrc->type) && selSrc->visible && !selSrc->locked) {
-                // MSK Edit Point: tarik titik pen / corner bentuk mask.
-                int mIdx = (selSrc->output_mask.shape == MaskShape::Pen)
-                    ? HitTestMaskPenPoints(*selSrc, drag_start_canvas_, 14.0f)
-                    : HitTestCorners(selSrc->output.corners, drag_start_canvas_, 14.0f);
-                if (mIdx >= 0) {
-                    drag_mode_ = DragMode::MovePoints;
-                    active_mask_point_index_ = mIdx;
-                    active_pin_index_ = (selSrc->output_mask.shape == MaskShape::Pen) ? -1 : mIdx;
-                    active_grid_index_ = -1;
-                    orig_output_mask_ = selSrc->output_mask;
-                    orig_output_ = selSrc->output;
-                    SyncRenderState();
-                    return;
+                // MSK Edit Point: titik polygon (Rectangle) atau corner quad (Circle).
+                if (selSrc->output_mask.shape != MaskShape::Circle) {
+                    int mIdx = HitTestMaskPenPoints(*selSrc, drag_start_canvas_, 14.0f);
+                    if (mIdx >= 0) {
+                        if (shiftDown || ctrlDown) {
+                            if (selected_mask_point_indices_.count(mIdx)) {
+                                selected_mask_point_indices_.erase(mIdx);
+                                if (active_mask_point_index_ == mIdx) active_mask_point_index_ = -1;
+                                SyncRenderState();
+                                return;
+                            }
+                            selected_mask_point_indices_.insert(mIdx);
+                        } else {
+                            selected_mask_point_indices_.clear();
+                            selected_mask_point_indices_.insert(mIdx);
+                        }
+                        drag_mode_ = DragMode::MovePoints;
+                        active_mask_point_index_ = mIdx;
+                        active_pin_index_ = -1;
+                        active_grid_index_ = -1;
+                        orig_output_mask_ = selSrc->output_mask;
+                        orig_output_ = selSrc->output;
+                        DisplayModel::Instance().PushUndoState("Move Mask Point");
+                        drag_undo_pushed_ = true;
+                        SyncRenderState();
+                        return;
+                    }
+                } else {
+                    int mIdx = HitTestCorners(selSrc->output.corners, drag_start_canvas_, 14.0f);
+                    if (mIdx >= 0) {
+                        drag_mode_ = DragMode::MovePoints;
+                        active_mask_point_index_ = mIdx;
+                        active_pin_index_ = mIdx;
+                        active_grid_index_ = -1;
+                        selected_mask_point_indices_.clear();
+                        orig_output_mask_ = selSrc->output_mask;
+                        orig_output_ = selSrc->output;
+                        SyncRenderState();
+                        return;
+                    }
                 }
 
                 if (OutputMaskPolygon(*selSrc).containsPoint(drag_start_canvas_, Qt::OddEvenFill)) {
                     if (!ctrlDown) {
+                        selected_mask_point_indices_.clear();
                         drag_mode_ = DragMode::MoveSource;
                         orig_output_ = selSrc->output;
                         SyncRenderState();
@@ -2234,24 +2282,34 @@ void InteractiveViewport::mousePressEvent(QMouseEvent* event) {
             }
         }
 
-        // Mask hanya bisa dipilih bila tidak ada frame di bawah kursor,
-        // supaya mask full-canvas tidak memblokir pemilihan frame.
+        // MSK selalu bisa dipilih lewat tepinya, walau berada di bawah Frame.
+        // Interior mask tidak memblokir pemilihan Frame (mask full-canvas tetap
+        // bisa dipilih dari tepi atau dari daftar sumber).
+        const CanvasSource* hitMaskEdge = nullptr;
         const CanvasSource* hitMask = nullptr;
-        if (!hitFrame) {
+        {
             auto masks = canvas->GetOutputMasks();
+            float edgeRadius = 12.0f / std::max(0.1f, zoom_);
             for (auto it = masks.rbegin(); it != masks.rend(); ++it) {
                 auto* m = *it;
                 if (!m || !m->visible || m->locked) continue;
-                if (OutputMaskPolygon(*m).containsPoint(drag_start_canvas_, Qt::OddEvenFill)) {
-                    hitMask = m;
-                    break;
+                QPolygonF poly = OutputMaskPolygon(*m);
+                if (poly.containsPoint(drag_start_canvas_, Qt::OddEvenFill)) {
+                    if (!hitMask) hitMask = m;
+                }
+                if (!hitMaskEdge && IsNearPolygonEdge(poly, drag_start_canvas_, edgeRadius)) {
+                    hitMaskEdge = m;
                 }
             }
         }
-        if (!hitFrame && hitMask) hitFrame = hitMask;
+        if (hitMaskEdge && !(shiftDown || ctrlDown)) {
+            hitFrame = hitMaskEdge;
+        } else if (!hitFrame && hitMask) {
+            hitFrame = hitMask;
+        }
 
         // OBS-style layer preservation in Canvas Output Transform mode
-        if (!(shiftDown || ctrlDown) && !selIds.empty() && mode == OutputEditMode::Transform) {
+        if (!hitMaskEdge && !(shiftDown || ctrlDown) && !selIds.empty() && mode == OutputEditMode::Transform) {
             bool cursorInsideSelected = false;
             for (const auto& s : canvas->sources) {
                 if (s.visible && !s.locked && IsOutputTransformType(s.type) && IsIdInList(selIds, s.id)) {
@@ -2411,7 +2469,7 @@ void InteractiveViewport::mouseMoveEvent(QMouseEvent* event) {
                 if (mode == OutputEditMode::Transform) {
                     applyCursorForHandle(HitTestHandles(SourceOutputPolygon(*selSrc).boundingRect(), currentCanvas, 12.0f, true));
                 } else if (IsOutputMaskType(selSrc->type)) {
-                    int mIdx = (selSrc->output_mask.shape == MaskShape::Pen)
+                    int mIdx = (selSrc->output_mask.shape != MaskShape::Circle)
                         ? HitTestMaskPenPoints(*selSrc, currentCanvas, 14.0f)
                         : HitTestCorners(selSrc->output.corners, currentCanvas, 14.0f);
                     if (mIdx >= 0) {
@@ -3139,7 +3197,7 @@ void InteractiveViewport::mouseMoveEvent(QMouseEvent* event) {
     } else if (drag_mode_ == DragMode::MovePoints) {
         bool shiftDown = (event->modifiers() & Qt::ShiftModifier) != 0;
 
-        // MSK: tarik titik pen (local UV) atau corner quad bentuk mask.
+        // MSK: tarik titik polygon (local UV) atau corner quad bentuk Circle.
         if (IsOutputMaskType(selSrc->type) && active_mask_point_index_ >= 0) {
             float dx = static_cast<float>(delta.x());
             float dy = static_cast<float>(delta.y());
@@ -3148,16 +3206,32 @@ void InteractiveViewport::mouseMoveEvent(QMouseEvent* event) {
                 else dx = 0.0f;
             }
 
-            if (selSrc->output_mask.shape == MaskShape::Pen) {
+            if (selSrc->output_mask.shape != MaskShape::Circle) {
                 Matrix3x3 invH;
                 if (HomographySolver::FindInverseHomography(orig_output_.corners, 1.0f, 1.0f, invH)) {
-                    Point2D movedCanvas(static_cast<float>(drag_start_canvas_.x()) + dx,
-                                        static_cast<float>(drag_start_canvas_.y()) + dy);
-                    Point2D local = invH.Transform(movedCanvas);
+                    Point2D startLocal = invH.Transform(
+                        Point2D(static_cast<float>(drag_start_canvas_.x()),
+                                static_cast<float>(drag_start_canvas_.y())));
+                    Point2D nowLocal = invH.Transform(
+                        Point2D(static_cast<float>(drag_start_canvas_.x()) + dx,
+                                static_cast<float>(drag_start_canvas_.y()) + dy));
+                    float dlu = nowLocal.x - startLocal.x;
+                    float dlv = nowLocal.y - startLocal.y;
+
+                    std::set<int> moveSet = selected_mask_point_indices_;
+                    if (moveSet.empty()) moveSet.insert(active_mask_point_index_);
+
                     OutputMaskSettings updated = orig_output_mask_;
-                    if (active_mask_point_index_ < static_cast<int>(updated.points.size())) {
-                        updated.points[active_mask_point_index_].x = std::clamp(local.x, 0.0f, 1.0f);
-                        updated.points[active_mask_point_index_].y = std::clamp(local.y, 0.0f, 1.0f);
+                    bool any = false;
+                    for (int idx : moveSet) {
+                        if (idx < 0 || idx >= static_cast<int>(updated.points.size())) continue;
+                        updated.points[idx].x =
+                            std::clamp(orig_output_mask_.points[idx].x + dlu, 0.0f, 1.0f);
+                        updated.points[idx].y =
+                            std::clamp(orig_output_mask_.points[idx].y + dlv, 0.0f, 1.0f);
+                        any = true;
+                    }
+                    if (any) {
                         DisplayModel::Instance().UpdateOutputMaskSettings(canvas->id, selSrc->id, updated);
                     }
                 }
@@ -3358,8 +3432,10 @@ void InteractiveViewport::mouseMoveEvent(QMouseEvent* event) {
 void InteractiveViewport::mouseReleaseEvent(QMouseEvent*) {
     if (!drag_moved_) {
         if (!pending_click_switch_id_.empty()) {
+            selected_mask_point_indices_.clear();
             DisplayModel::Instance().SelectSource(pending_click_switch_id_);
         } else if (!pending_click_deselect_id_.empty()) {
+            selected_mask_point_indices_.clear();
             DisplayModel::Instance().SelectSource(pending_click_deselect_id_);
         } else if (pending_click_deselect_corner_ >= 0) {
             selected_corner_indices_.clear();
@@ -3372,6 +3448,7 @@ void InteractiveViewport::mouseReleaseEvent(QMouseEvent*) {
         } else if (marquee_active_ && !marquee_additive_) {
             selected_corner_indices_.clear();
             selected_grid_indices_.clear();
+            selected_mask_point_indices_.clear();
             DisplayModel::Instance().ClearSelection();
         }
     } else if (marquee_active_ && !marquee_additive_) {
@@ -3427,11 +3504,13 @@ void InteractiveViewport::mouseDoubleClickEvent(QMouseEvent* event) {
     if (DisplayModel::Instance().GetActiveTab() != CanvasViewTab::Output) return;
     if (DisplayModel::Instance().GetEditMode() != OutputEditMode::EditPoint) return;
 
-    // Output Masking (Freeform): double-click di dekat garis polygon menambah
-    // titik baru pada sisi tersebut.
+    // Output Masking: double-click di dekat garis tepi polygon menambah titik
+    // baru pada sisi tersebut. Titik hasil tambahan bebas digeser ke mana saja.
     if (IsOutputMaskType(selSrc->type)) {
-        if (selSrc->output_mask.shape != MaskShape::Pen) return;
-        const auto& pts = selSrc->output_mask.points;
+        if (selSrc->output_mask.shape == MaskShape::Circle) return;
+        OutputMaskSettings omBase = selSrc->output_mask;
+        omBase.EnsureValid();
+        const auto& pts = omBase.points;
         const int n = static_cast<int>(pts.size());
         if (n < 3 || n >= 64) return;
 
@@ -3469,6 +3548,7 @@ void InteractiveViewport::mouseDoubleClickEvent(QMouseEvent* event) {
         Point2D local = invH.Transform(Point2D(static_cast<float>(bestProj.x()),
                                                static_cast<float>(bestProj.y())));
         OutputMaskSettings om = selSrc->output_mask;
+        om.EnsureValid();
         Point2D inserted(std::clamp(local.x, 0.0f, 1.0f), std::clamp(local.y, 0.0f, 1.0f));
         om.points.insert(om.points.begin() + bestEdge + 1, inserted);
 
@@ -3490,16 +3570,13 @@ void InteractiveViewport::mouseDoubleClickEvent(QMouseEvent* event) {
     int gIdx = HitTestGridPoints(selSrc->output.grid_points, selSrc->output.subdivisionX, selSrc->output.subdivisionY, canvasPt, 14.0f);
     if (gIdx < 0) return;
 
-    // Compute the bilinear "home" position for this grid point from the 4 corners.
+    // Compute the projective "home" position for this grid point from the 4 corners.
     int colPts = sx + 1;
     int row = gIdx / colPts;
     int col = gIdx % colPts;
     float u = (sx > 0) ? static_cast<float>(col) / sx : 0.0f;
     float v = (sy > 0) ? static_cast<float>(row) / sy : 0.0f;
-    const auto& c = selSrc->output.corners;
-    Point2D leftEdge(c[0].x*(1-v) + c[3].x*v, c[0].y*(1-v) + c[3].y*v);
-    Point2D rightEdge(c[1].x*(1-v) + c[2].x*v, c[1].y*(1-v) + c[2].y*v);
-    Point2D homePos(leftEdge.x*(1-u) + rightEdge.x*u, leftEdge.y*(1-u) + rightEdge.y*u);
+    Point2D homePos = selSrc->output.HomographyPoint(u, v);
 
     // Check if already at home position (avoid unnecessary undo entry).
     OutputTransform ot = selSrc->output;
@@ -3521,6 +3598,7 @@ void InteractiveViewport::contextMenuEvent(QContextMenuEvent* event) {
     QPointF canvasPt = WidgetToCanvas(QPointF(event->pos()));
     CanvasViewTab activeTab = DisplayModel::Instance().GetActiveTab();
     const auto& curSelIds = DisplayModel::Instance().GetSelectedSourceIds();
+    int rightClickMaskPoint = -1;
 
     auto selectHitOrPreserve = [&](const std::string& hitId) {
         if (IsIdInList(curSelIds, hitId) && curSelIds.size() > 1) {
@@ -3557,15 +3635,54 @@ void InteractiveViewport::contextMenuEvent(QContextMenuEvent* event) {
     } else {
         auto frames = canvas->GetFrames();
         bool hitAny = false;
-        for (auto it = frames.rbegin(); it != frames.rend(); ++it) {
-            auto* f = *it;
-            if (!f || !f->visible || f->locked) continue;
-            if (FrameOutputPolygon(f->output).containsPoint(canvasPt, Qt::OddEvenFill)) {
-                selectHitOrPreserve(f->id);
-                hitAny = true;
-                break;
+
+        // 1. Mask point under the cursor always wins, even over a Frame. This is
+        //    what makes MSK editable/selectable when it sits below a Frame.
+        {
+            auto masks = canvas->GetOutputMasks();
+            for (auto it = masks.rbegin(); it != masks.rend(); ++it) {
+                auto* m = *it;
+                if (!m || !m->visible || m->locked) continue;
+                if (m->output_mask.shape == MaskShape::Circle) continue;
+                int idx = HitTestMaskPenPoints(*m, canvasPt, 14.0f);
+                if (idx >= 0) {
+                    selectHitOrPreserve(m->id);
+                    if (!selected_mask_point_indices_.count(idx) ||
+                        DisplayModel::Instance().GetSelectedSourceId() != m->id) {
+                        selected_mask_point_indices_.clear();
+                        selected_mask_point_indices_.insert(idx);
+                    }
+                    active_mask_point_index_ = idx;
+                    rightClickMaskPoint = idx;
+                    hitAny = true;
+                    break;
+                }
             }
         }
+
+        // 2. Keep an already-selected mask when right-clicking inside it.
+        if (!hitAny) {
+            auto* sel = DisplayModel::Instance().GetSelectedSource();
+            if (sel && IsOutputMaskType(sel->type) && sel->visible && !sel->locked &&
+                OutputMaskPolygon(*sel).containsPoint(canvasPt, Qt::OddEvenFill)) {
+                hitAny = true;
+            }
+        }
+
+        // 3. Frames.
+        if (!hitAny) {
+            for (auto it = frames.rbegin(); it != frames.rend(); ++it) {
+                auto* f = *it;
+                if (!f || !f->visible || f->locked) continue;
+                if (FrameOutputPolygon(f->output).containsPoint(canvasPt, Qt::OddEvenFill)) {
+                    selectHitOrPreserve(f->id);
+                    hitAny = true;
+                    break;
+                }
+            }
+        }
+
+        // 4. Mask interiors (when no frame is under the cursor).
         if (!hitAny) {
             auto masks = canvas->GetOutputMasks();
             for (auto it = masks.rbegin(); it != masks.rend(); ++it) {
@@ -3587,6 +3704,47 @@ void InteractiveViewport::contextMenuEvent(QContextMenuEvent* event) {
         std::string cid = canvas->id;
         std::string sid = selSrc->id;
         bool editable = !selSrc->locked;
+
+        // Right-click on a mask point (or a multi-point selection) offers delete.
+        if (activeTab == CanvasViewTab::Output && IsOutputMaskType(selSrc->type) &&
+            selSrc->output_mask.shape != MaskShape::Circle && !selSrc->locked) {
+            std::vector<int> delPts;
+            if (rightClickMaskPoint >= 0) {
+                if (selected_mask_point_indices_.count(rightClickMaskPoint)) {
+                    delPts.assign(selected_mask_point_indices_.begin(), selected_mask_point_indices_.end());
+                } else {
+                    delPts.push_back(rightClickMaskPoint);
+                }
+            } else if (!selected_mask_point_indices_.empty()) {
+                delPts.assign(selected_mask_point_indices_.begin(), selected_mask_point_indices_.end());
+            }
+            if (!delPts.empty()) {
+                QString label = delPts.size() > 1
+                    ? QString("Delete %1 Points").arg(delPts.size())
+                    : QString("Delete Point");
+                QAction* actDelPt = menu.addAction(label, [cid, sid, delPts]() {
+                    auto* s = DisplayModel::Instance().GetSourceById(cid, sid);
+                    if (!s || s->locked) return;
+                    OutputMaskSettings om = s->output_mask;
+                    om.EnsureValid();
+                    std::vector<int> sorted(delPts.rbegin(), delPts.rend());
+                    bool changed = false;
+                    for (int idx : sorted) {
+                        if (om.points.size() <= 3) break;
+                        if (idx >= 0 && idx < static_cast<int>(om.points.size())) {
+                            om.points.erase(om.points.begin() + idx);
+                            changed = true;
+                        }
+                    }
+                    if (changed) {
+                        DisplayModel::Instance().PushUndoState("Delete Mask Point");
+                        DisplayModel::Instance().UpdateOutputMaskSettings(cid, sid, om);
+                    }
+                });
+                actDelPt->setEnabled(true);
+                menu.addSeparator();
+            }
+        }
 
         if (activeTab == CanvasViewTab::Output && IsFrameType(selSrc->type)) {
             std::vector<std::string> targets = selIds.empty() ? std::vector<std::string>{sid} : selIds;

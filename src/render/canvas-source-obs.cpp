@@ -1671,7 +1671,12 @@ technique Composite
         gs_eparam_t* invertParam = gs_effect_get_param_by_name(s_outputMaskEffect, "invert");
         gs_eparam_t* fuParam = gs_effect_get_param_by_name(s_outputMaskEffect, "feather_u");
         gs_eparam_t* fvParam = gs_effect_get_param_by_name(s_outputMaskEffect, "feather_v");
-        if (shapeParam) gs_effect_set_float(shapeParam, static_cast<float>(static_cast<int>(mask.output_mask.shape)));
+
+        // Circle uses the analytic circle coverage; every other shape (including
+        // legacy polygons) renders as an arbitrary UV polygon from mask points.
+        bool isCircle = (mask.output_mask.shape == MaskShape::Circle);
+        int renderShape = isCircle ? 1 : 2;
+        if (shapeParam) gs_effect_set_float(shapeParam, static_cast<float>(renderShape));
         if (invertParam) gs_effect_set_float(invertParam, mask.output_mask.invert ? 1.0f : 0.0f);
         if (fuParam) gs_effect_set_float(fuParam, fu);
         if (fvParam) gs_effect_set_float(fvParam, fv);
@@ -1679,10 +1684,13 @@ technique Composite
         int count = 0;
         vec4 pts[64];
         std::memset(pts, 0, sizeof(pts));
-        if (mask.output_mask.shape == MaskShape::Pen) {
-            count = static_cast<int>(std::min<size_t>(mask.output_mask.points.size(), 64));
+        if (!isCircle) {
+            // Pastikan polygon valid walau data lama belum punya titik.
+            OutputMaskSettings om = mask.output_mask;
+            om.EnsureValid();
+            count = static_cast<int>(std::min<size_t>(om.points.size(), 64));
             for (int i = 0; i < count; ++i) {
-                vec4_set(&pts[i], mask.output_mask.points[i].x, mask.output_mask.points[i].y, 0.0f, 0.0f);
+                vec4_set(&pts[i], om.points[i].x, om.points[i].y, 0.0f, 0.0f);
             }
         }
         gs_eparam_t* countParam = gs_effect_get_param_by_name(s_outputMaskEffect, "point_count");

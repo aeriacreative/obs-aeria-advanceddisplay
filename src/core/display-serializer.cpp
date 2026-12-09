@@ -288,9 +288,13 @@ bool DisplaySerializer::LoadFromObsData(DisplayConfig& config, obs_data_t* data)
                                 }
                                 obs_data_array_release(ptsArray);
                             }
-                            cs.output_mask.EnsureValid();
                             obs_data_release(omData);
                         }
+                        // Freeform lama dimigrasikan ke Rectangle (polygon bebas).
+                        if (cs.output_mask.shape == MaskShape::Pen) {
+                            cs.output_mask.shape = MaskShape::Rectangle;
+                        }
+                        cs.output_mask.EnsureValid();
                     }
 
                     obs_data_t* outData = obs_data_get_obj(sData, "output");
@@ -359,6 +363,10 @@ bool DisplaySerializer::LoadFromObsData(DisplayConfig& config, obs_data_t* data)
                                 cs.output.RebuildGridPoints();
                             }
                         }
+                        // Grid lama yang masih memakai posisi bilinear (default
+                        // v0.3.6) dimigrasikan ke homografi supaya hasil subdivisi
+                        // identik dengan render 1x1 (tidak geser / lonjong).
+                        cs.output.MigrateGridToHomography();
 
                         obs_data_release(outData);
                     }

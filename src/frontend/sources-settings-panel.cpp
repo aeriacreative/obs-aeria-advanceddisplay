@@ -289,7 +289,7 @@ void SourcesSettingsPanel::SetupOutputPage() {
     omGrid->setVerticalSpacing(6);
     omGrid->setColumnStretch(1, 1);
 
-    auto* lblMaskTitle = new QLabel("Output Masking (MSK):", outputMaskWidget_);
+    auto* lblMaskTitle = new QLabel("Output Masking:", outputMaskWidget_);
     omGrid->addWidget(lblMaskTitle, 0, 0, 1, 2);
 
     auto* lblShape = new QLabel("Shape:", outputMaskWidget_);
@@ -298,7 +298,6 @@ void SourcesSettingsPanel::SetupOutputPage() {
     cbMaskShape_ = new QComboBox(outputMaskWidget_);
     cbMaskShape_->addItem("Rectangle");
     cbMaskShape_->addItem("Circle");
-    cbMaskShape_->addItem("Freeform");
     cbMaskShape_->setFixedHeight(24);
     omGrid->addWidget(cbMaskShape_, 1, 1);
     connect(cbMaskShape_, QOverload<int>::of(&QComboBox::currentIndexChanged),
@@ -338,6 +337,15 @@ void SourcesSettingsPanel::SetupOutputPage() {
     btnOutMaskResetShape_->setCursor(Qt::PointingHandCursor);
     connect(btnOutMaskResetShape_, &QPushButton::clicked, this, [this]() {
         if (updating_) return;
+        auto* src = DisplayModel::Instance().GetSelectedSource();
+        auto* canvas = DisplayModel::Instance().GetActiveCanvas();
+        if (!src || !canvas || src->locked || !IsOutputMaskType(src->type)) return;
+
+        OutputMaskSettings om = src->output_mask;
+        om.feather = 0.0f;
+        om.invert = false;
+        if (om.shape != MaskShape::Circle) om.ResetRectPoints();
+
         updating_ = true;
         spinOutMaskFeather_->setValue(0.0);
         if (sliderOutMaskFeather_) {
@@ -346,7 +354,9 @@ void SourcesSettingsPanel::SetupOutputPage() {
         }
         chkOutMaskInvert_->setChecked(false);
         updating_ = false;
-        OnOutputMaskChanged();
+
+        DisplayModel::Instance().PushUndoState("Reset Mask");
+        DisplayModel::Instance().UpdateOutputMaskSettings(canvas->id, src->id, om);
     });
     omGrid->addWidget(btnOutMaskResetShape_, 5, 0, 1, 2);
 
@@ -642,11 +652,11 @@ void SourcesSettingsPanel::OnOutputMaskChanged() {
     if (!src || !canvas || src->locked || !IsOutputMaskType(src->type)) return;
 
     OutputMaskSettings om = src->output_mask;
-    MaskShape newShape = static_cast<MaskShape>(std::clamp(cbMaskShape_->currentIndex(), 0, 2));
+    MaskShape newShape = static_cast<MaskShape>(std::clamp(cbMaskShape_->currentIndex(), 0, 1));
     om.shape = newShape;
     om.feather = static_cast<float>(spinOutMaskFeather_->value());
     om.invert = chkOutMaskInvert_->isChecked();
-    if (om.shape == MaskShape::Pen && om.points.size() < 3) om.ResetPenPoints();
+    om.EnsureValid();
 
     bool changed = (om.shape != src->output_mask.shape) ||
                    std::fabs(om.feather - src->output_mask.feather) > 0.01f ||
@@ -749,8 +759,9 @@ void SourcesSettingsPanel::RefreshPanel() {
     if (outputMaskWidget_) {
         outputMaskWidget_->setVisible(isOutMask);
         if (isOutMask) {
-            int shapeIdx = static_cast<int>(src->output_mask.shape);
-            cbMaskShape_->setCurrentIndex(std::clamp(shapeIdx, 0, 2));
+            MaskShape displayShape = src->output_mask.shape == MaskShape::Circle
+                ? MaskShape::Circle : MaskShape::Rectangle;
+            cbMaskShape_->setCurrentIndex(static_cast<int>(displayShape));
             spinOutMaskFeather_->setValue(src->output_mask.feather);
             if (sliderOutMaskFeather_) {
                 QSignalBlocker blocker(sliderOutMaskFeather_);
