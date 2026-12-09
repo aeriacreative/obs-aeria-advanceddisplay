@@ -3225,10 +3225,10 @@ void InteractiveViewport::mouseMoveEvent(QMouseEvent* event) {
                     bool any = false;
                     for (int idx : moveSet) {
                         if (idx < 0 || idx >= static_cast<int>(updated.points.size())) continue;
-                        updated.points[idx].x =
-                            std::clamp(orig_output_mask_.points[idx].x + dlu, 0.0f, 1.0f);
-                        updated.points[idx].y =
-                            std::clamp(orig_output_mask_.points[idx].y + dlv, 0.0f, 1.0f);
+                        // Titik polygon mask bebas keluar dari kotak transform
+                        // (UV [0,1]) supaya bentuk bisa dibuat melebihi quad.
+                        updated.points[idx].x = orig_output_mask_.points[idx].x + dlu;
+                        updated.points[idx].y = orig_output_mask_.points[idx].y + dlv;
                         any = true;
                     }
                     if (any) {
@@ -3549,7 +3549,7 @@ void InteractiveViewport::mouseDoubleClickEvent(QMouseEvent* event) {
                                                static_cast<float>(bestProj.y())));
         OutputMaskSettings om = selSrc->output_mask;
         om.EnsureValid();
-        Point2D inserted(std::clamp(local.x, 0.0f, 1.0f), std::clamp(local.y, 0.0f, 1.0f));
+        Point2D inserted(local.x, local.y);
         om.points.insert(om.points.begin() + bestEdge + 1, inserted);
 
         DisplayModel::Instance().PushUndoState("Add Mask Point");

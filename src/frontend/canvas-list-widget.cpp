@@ -9,6 +9,9 @@
 #include <QShortcut>
 #include <QKeySequence>
 #include <QDropEvent>
+#include <QDrag>
+#include <QMimeData>
+#include <QTimer>
 #include <functional>
 
 namespace AeriaDisplay {
@@ -22,6 +25,26 @@ public:
     explicit ReorderableCanvasListWidget(QWidget* parent = nullptr) : QListWidget(parent) {}
 
 protected:
+    void startDrag(Qt::DropActions) override {
+        // Lihat catatan di sources-list-widget.cpp: drag dijalankan manual
+        // agar clearOrRemove() tidak menghapus baris asal setelah drop.
+        QModelIndexList indexes = selectedIndexes();
+        if (indexes.isEmpty()) return;
+        QMimeData* data = model()->mimeData(indexes);
+        if (!data) return;
+        QDrag* drag = new QDrag(this);
+        drag->setMimeData(data);
+        QRect rect = visualRect(indexes.first());
+        if (rect.isValid()) {
+            QPixmap pixmap = viewport()->grab(rect);
+            if (!pixmap.isNull()) {
+                drag->setPixmap(pixmap);
+                drag->setHotSpot(QPoint(pixmap.width() / 2, pixmap.height() / 2));
+            }
+        }
+        drag->exec(Qt::MoveAction, Qt::MoveAction);
+    }
+
     void dropEvent(QDropEvent* event) override {
         if (!onReorder || event->source() != this) {
             event->ignore();
@@ -35,8 +58,14 @@ protected:
             to = idx.row();
             if (event->position().y() > r.center().y()) ++to;
         }
-        if (from >= 0 && from != to) onReorder(from, to);
         event->acceptProposedAction();
+        stopAutoScroll();
+        setState(NoState);
+        viewport()->update();
+        if (from >= 0 && from != to) {
+            auto reorder = onReorder;
+            QTimer::singleShot(0, this, [reorder, from, to]() { reorder(from, to); });
+        }
     }
 };
 

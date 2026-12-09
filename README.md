@@ -1,6 +1,6 @@
 # Aeria Advanced Display untuk OBS Studio
 
-Plugin OBS untuk membuat **Virtual Canvas**, menyusun sumber secara berlapis, lalu memetakan hasilnya ke layer output/frame dengan *warping*, *mesh subdivision*, *frame masking*, dan projector multi-monitor. Dokumentasi ini disusun ulang dari source code aktual pada working tree `v0.3.7`, bukan dari README lama.
+Plugin OBS untuk membuat **Virtual Canvas**, menyusun sumber secara berlapis, lalu memetakan hasilnya ke layer output/frame dengan *warping*, *mesh subdivision*, *frame masking*, dan projector multi-monitor. Dokumentasi ini disusun ulang dari source code aktual pada working tree `v0.3.8`, bukan dari README lama.
 
 **Posisi singkat:** secara konsep, plugin ini mirip dengan fitur **Advanced Output** di Resolume Arena: konten disusun di satu canvas, dipotong menjadi beberapa area output, lalu dipetakan ke monitor/projector. Perbedaannya, alur ini disesuaikan penuh dengan OBS — hasil akhir tetap berupa source OBS biasa bernama `Advanced Display - <nama canvas>`, kanvas utama OBS tidak diubah, dan projector dibuka melalui API OBS.
 
@@ -13,7 +13,7 @@ Peta mentalnya:
 - **Homography/mesh** ≈ warp/keystone.
 - **ProjectorManager** ≈ pemetaan output ke monitor.
 
-> Catatan: `buildspec.json` dan `src/plugin-macros.h` saat ini menunjukkan versi `0.3.7`; `build_and_install.ps1` membaca versi langsung dari `buildspec.json`. README lama masih menyebut `v0.0.1` dan OBS 32/33+; klaim tersebut tidak lagi dipakai di sini.
+> Catatan: `buildspec.json` dan `src/plugin-macros.h` saat ini menunjukkan versi `0.3.8`; `build_and_install.ps1` membaca versi langsung dari `buildspec.json`. README lama masih menyebut `v0.0.1` dan OBS 32/33+; klaim tersebut tidak lagi dipakai di sini.
 
 ---
 
@@ -77,6 +77,15 @@ Fokus: merombak Canvas Source **TestCard** agar berfungsi seperti *Test Pattern 
 - **Virtual Canvas sebagai sumber** — menu **Virtual Canvas** di Add source; memilih canvas lain sebagai input (pengaturan seperti Program Out/Scene, plus pilihan **Canvas Feed**: `Canvas Input` (default) atau `Canvas Output`).
 - **UI full Bahasa Inggris** (label, tooltip, judul dialog).
 - Teks kredit di bawah editor: teks putih tipis **bisa diklik** (membuka github.com/aeriacreative).
+
+---
+
+## Perubahan v0.3.8 — Perbaikan drag & drop dan titik mask
+
+Fokus: membereskan dua temuan setelah uji v0.3.7.
+
+- **Drag & drop tidak lagi menghilangkan item**: `startDrag()` kini dijalankan manual tanpa `clearOrRemove()`, sehingga baris yang di-drag tidak ikut terhapus dari daftar **Virtual Canvas** maupun **Canvas Sources**. Pengurutan model dijalankan setelah drag selesai (putaran event berikutnya), jadi daftar tidak dibangun ulang di tengah proses drop dan drag berikutnya tetap berfungsi.
+- **Titik mask bebas keluar dari kotak transform**: batas `[0,1]` pada titik polygon Output Masking dihapus. Sudut dan titik tambahan (Rectangle) bisa digeser melewati tepi quad transform, termasuk ke luar kotak, dan titik baru hasil klik dua kali di tepi juga tidak lagi dipaksa masuk ke dalam kotak. Render memakai homografi yang sama sehingga bentuk di luar quad tetap terpetakan dengan benar.
 
 ---
 
@@ -356,8 +365,8 @@ Skrip melakukan:
 
 Versi ZIP yang dihasilkan working tree ini:
 
-- `aeria-advanceddisplay-v0.3.7-windows-x64.zip`
-- `aeria-advanceddisplay-v0.3.7-programdata-x64.zip`
+- `aeria-advanceddisplay-v0.3.8-windows-x64.zip`
+- `aeria-advanceddisplay-v0.3.8-programdata-x64.zip`
 
 ### Path instalasi
 

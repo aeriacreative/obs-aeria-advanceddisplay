@@ -14,6 +14,9 @@
 #include <QShortcut>
 #include <QKeySequence>
 #include <QDropEvent>
+#include <QDrag>
+#include <QMimeData>
+#include <QTimer>
 #include <functional>
 #include <obs-frontend-api.h>
 #include <algorithm>
@@ -31,6 +34,30 @@ public:
     explicit ReorderableListWidget(QWidget* parent = nullptr) : QListWidget(parent) {}
 
 protected:
+    void startDrag(Qt::DropActions) override {
+        // Jangan panggil QAbstractItemView::startDrag(): implementasi itu
+        // memanggil clearOrRemove() setelah drop MoveAction, sehingga baris
+        // yang sudah diurutkan lewat model ikut terhapus dari view (item
+        // tampak "hilang" dari daftar). Urutan sepenuhnya ditangani lewat
+        // onReorder, jadi drag dijalankan manual tanpa penghapusan.
+        QModelIndexList indexes = selectedIndexes();
+        if (indexes.isEmpty()) return;
+        QMimeData* data = model()->mimeData(indexes);
+        if (!data) return;
+        QDrag* drag = new QDrag(this);
+        drag->setMimeData(data);
+        // Ghost drag mengikuti tampilan baris yang di-drag (seperti daftar OBS).
+        QRect rect = visualRect(indexes.first());
+        if (rect.isValid()) {
+            QPixmap pixmap = viewport()->grab(rect);
+            if (!pixmap.isNull()) {
+                drag->setPixmap(pixmap);
+                drag->setHotSpot(QPoint(pixmap.width() / 2, pixmap.height() / 2));
+            }
+        }
+        drag->exec(Qt::MoveAction, Qt::MoveAction);
+    }
+
     void dropEvent(QDropEvent* event) override {
         if (!onReorder || event->source() != this) {
             event->ignore();
@@ -44,8 +71,16 @@ protected:
             to = idx.row();
             if (event->position().y() > r.center().y()) ++to;
         }
-        if (from >= 0 && from != to) onReorder(from, to);
         event->acceptProposedAction();
+        stopAutoScroll();
+        setState(NoState);
+        viewport()->update();
+        // Urutkan model pada putaran event berikutnya supaya daftar tidak
+        // dibangun ulang di tengah proses drop (drag masih berjalan).
+        if (from >= 0 && from != to) {
+            auto reorder = onReorder;
+            QTimer::singleShot(0, this, [reorder, from, to]() { reorder(from, to); });
+        }
     }
 };
 
