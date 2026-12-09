@@ -40,6 +40,8 @@ private:
     MiniIconButton* btnUp_ = nullptr;
     MiniIconButton* btnDown_ = nullptr;
     bool updating_ = false;
+    bool dragInProgress_ = false;
+    bool pendingRefresh_ = false;
 };
 
 } // namespace AeriaDisplay

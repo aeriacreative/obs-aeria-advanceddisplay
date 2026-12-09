@@ -26,36 +26,70 @@ namespace AeriaDisplay {
 
 namespace {
 
-// QListWidget yang melaporkan baris sumber/tujuan saat item di-drag & drop.
+// QListWidget yang melaporkan source id + baris tujuan saat item di-drag/drop.
+//
+// Drag dijalankan manual, bukan lewat QAbstractItemView::startDrag(), karena
+// implementasi bawaan memanggil clearOrRemove() setelah drop MoveAction
+// (baris ikut terhapus dari view) dan bergantung pada state internal view
+// (pressedIndex/currentRow). Dengan memulai drag sendiri dari mouseMoveEvent
+// dan menyimpan source id saat drag dimulai, drag kedua dan seterusnya tetap
+// berjalan walau daftar sudah dibangun ulang setelah reorder.
 class ReorderableListWidget : public QListWidget {
 public:
-    std::function<void(int fromRow, int toRow)> onReorder;
+    std::function<void(const QString& sourceId, int toRow)> onReorder;
+    std::function<void(bool active)> onDragActiveChanged;
 
     explicit ReorderableListWidget(QWidget* parent = nullptr) : QListWidget(parent) {}
 
 protected:
-    void startDrag(Qt::DropActions) override {
-        // Jangan panggil QAbstractItemView::startDrag(): implementasi itu
-        // memanggil clearOrRemove() setelah drop MoveAction, sehingga baris
-        // yang sudah diurutkan lewat model ikut terhapus dari view (item
-        // tampak "hilang" dari daftar). Urutan sepenuhnya ditangani lewat
-        // onReorder, jadi drag dijalankan manual tanpa penghapusan.
-        QModelIndexList indexes = selectedIndexes();
-        if (indexes.isEmpty()) return;
-        QMimeData* data = model()->mimeData(indexes);
-        if (!data) return;
-        QDrag* drag = new QDrag(this);
-        drag->setMimeData(data);
-        // Ghost drag mengikuti tampilan baris yang di-drag (seperti daftar OBS).
-        QRect rect = visualRect(indexes.first());
-        if (rect.isValid()) {
-            QPixmap pixmap = viewport()->grab(rect);
-            if (!pixmap.isNull()) {
-                drag->setPixmap(pixmap);
-                drag->setHotSpot(QPoint(pixmap.width() / 2, pixmap.height() / 2));
-            }
+    void mousePressEvent(QMouseEvent* event) override {
+        if (event->button() == Qt::LeftButton) {
+            suppressMoves_ = false;
+            pressPos_ = event->position().toPoint();
+            QModelIndex idx = indexAt(pressPos_);
+            pressRow_ = idx.isValid() ? idx.row() : -1;
         }
-        drag->exec(Qt::MoveAction, Qt::MoveAction);
+        QListWidget::mousePressEvent(event);
+    }
+
+    void mouseMoveEvent(QMouseEvent* event) override {
+        if ((event->buttons() & Qt::LeftButton) && pressRow_ >= 0) {
+            if (!dragActive_ &&
+                (event->position().toPoint() - pressPos_).manhattanLength() >=
+                    QApplication::startDragDistance()) {
+                dragActive_ = true;
+                int row = pressRow_;
+                pressRow_ = -1;
+                suppressMoves_ = true;
+                beginDrag(row);
+                dragActive_ = false;
+            }
+            // Jangan teruskan ke base: QAbstractItemView::mouseMoveEvent bisa
+            // memulai drag internalnya sendiri dan mengubah state view.
+            return;
+        }
+        // Setelah drag kita selesai, jangan biarkan base memulai drag tandingan
+        // sebelum tombol mouse dilepas.
+        if ((event->buttons() & Qt::LeftButton) && suppressMoves_) return;
+        QListWidget::mouseMoveEvent(event);
+    }
+
+    void mouseReleaseEvent(QMouseEvent* event) override {
+        pressRow_ = -1;
+        suppressMoves_ = false;
+        QListWidget::mouseReleaseEvent(event);
+    }
+
+    void startDrag(Qt::DropActions) override {
+        // Pengaman: kalau base tetap memanggil startDrag(), tetap jangan pakai
+        // implementasi QAbstractItemView::startDrag().
+        if (dragActive_) return;
+        dragActive_ = true;
+        int row = pressRow_ >= 0 ? pressRow_ : currentRow();
+        pressRow_ = -1;
+        suppressMoves_ = true;
+        beginDrag(row);
+        dragActive_ = false;
     }
 
     void dropEvent(QDropEvent* event) override {
@@ -63,7 +97,7 @@ protected:
             event->ignore();
             return;
         }
-        int from = currentRow();
+        // Hitung posisi sisip dari item di bawah kursor (bukan dari currentRow).
         int to = count();
         QModelIndex idx = indexAt(event->position().toPoint());
         if (idx.isValid()) {
@@ -75,13 +109,60 @@ protected:
         stopAutoScroll();
         setState(NoState);
         viewport()->update();
+
+        QString sourceId = dragSourceId_;
+        dragSourceId_.clear();
+        if (sourceId.isEmpty()) return;
         // Urutkan model pada putaran event berikutnya supaya daftar tidak
         // dibangun ulang di tengah proses drop (drag masih berjalan).
-        if (from >= 0 && from != to) {
-            auto reorder = onReorder;
-            QTimer::singleShot(0, this, [reorder, from, to]() { reorder(from, to); });
-        }
+        auto reorder = onReorder;
+        QTimer::singleShot(0, this, [reorder, sourceId, to]() { reorder(sourceId, to); });
     }
+
+private:
+    void beginDrag(int row) {
+        auto* item = this->item(row);
+        if (!item) return;
+        QString sourceId = item->data(Qt::UserRole).toString();
+        if (sourceId.isEmpty()) return;
+        if (!item->isSelected()) {
+            setCurrentItem(item, QItemSelectionModel::ClearAndSelect);
+        }
+        QModelIndexList indexes = selectionModel()->selectedIndexes();
+        if (indexes.isEmpty()) return;
+        QMimeData* data = model()->mimeData(indexes);
+        if (!data) return;
+
+        dragSourceId_ = sourceId;
+
+        auto* drag = new QDrag(this);
+        drag->setMimeData(data);
+        // Ghost drag mengikuti tampilan baris yang di-drag (seperti daftar OBS).
+        QRect rect = visualRect(model()->index(row, 0));
+        if (rect.isValid()) {
+            QPixmap pixmap = viewport()->grab(rect);
+            if (!pixmap.isNull()) {
+                drag->setPixmap(pixmap);
+                drag->setHotSpot(QPoint(pixmap.width() / 2, pixmap.height() / 2));
+            }
+        }
+
+        if (onDragActiveChanged) onDragActiveChanged(true);
+        drag->exec(Qt::MoveAction, Qt::MoveAction);
+        if (onDragActiveChanged) onDragActiveChanged(false);
+
+        // Bersihkan sisa state view supaya drag berikutnya selalu bisa dimulai.
+        stopAutoScroll();
+        setState(NoState);
+        viewport()->update();
+        delete drag;
+    }
+
+    QPoint pressPos_;
+    int pressRow_ = -1;
+    bool dragActive_ = false;
+    bool suppressMoves_ = false;
+    QString dragSourceId_;
 };
 
 void SyncModelFromLists(QListWidget* activeList, QListWidget* otherList,
@@ -259,13 +340,20 @@ void SourcesListWidget::SetupUI() {
     framesList_->setAcceptDrops(true);
     framesList_->viewport()->installEventFilter(this);
     framesList_->setContextMenuPolicy(Qt::CustomContextMenu);
-    framesReorder->onReorder = [this](int from, int to) {
+    // Frame + mask (upper zone) selesai drag -> urutkan ulang di model.
+    auto onDragActiveChanged = [this](bool active) {
+        dragInProgress_ = active;
+        if (!active && pendingRefresh_) {
+            pendingRefresh_ = false;
+            // Jalankan setelah reorder yang di-defer supaya urutan terbaru.
+            QTimer::singleShot(0, this, [this]() { RefreshList(); });
+        }
+    };
+    framesReorder->onDragActiveChanged = onDragActiveChanged;
+    framesReorder->onReorder = [this](const QString& sourceId, int to) {
         auto* canvas = DisplayModel::Instance().GetActiveCanvas();
-        if (!canvas || from < 0 || from >= framesList_->count()) return;
-        auto* it = framesList_->item(from);
-        if (!it) return;
-        std::string sid = it->data(Qt::UserRole).toString().toStdString();
-        DisplayModel::Instance().MoveSourceToIndex(canvas->id, sid, to);
+        if (!canvas || sourceId.isEmpty()) return;
+        DisplayModel::Instance().MoveSourceToIndex(canvas->id, sourceId.toStdString(), to);
     };
     connect(framesList_, &QListWidget::itemSelectionChanged, this, [this]() {
         SyncModelFromLists(framesList_, inputsList_, framesList_, inputsList_, updating_);
@@ -284,15 +372,13 @@ void SourcesListWidget::SetupUI() {
     inputsList_->setAcceptDrops(true);
     inputsList_->viewport()->installEventFilter(this);
     inputsList_->setContextMenuPolicy(Qt::CustomContextMenu);
-    inputsReorder->onReorder = [this](int from, int to) {
+    inputsReorder->onDragActiveChanged = onDragActiveChanged;
+    inputsReorder->onReorder = [this](const QString& sourceId, int to) {
         auto* canvas = DisplayModel::Instance().GetActiveCanvas();
-        if (!canvas || from < 0 || from >= inputsList_->count()) return;
-        auto* it = inputsList_->item(from);
-        if (!it) return;
-        std::string sid = it->data(Qt::UserRole).toString().toStdString();
+        if (!canvas || sourceId.isEmpty()) return;
         // Lower zone starts after all upper-zone rows in the model.
         int target = framesList_->count() + to;
-        DisplayModel::Instance().MoveSourceToIndex(canvas->id, sid, target);
+        DisplayModel::Instance().MoveSourceToIndex(canvas->id, sourceId.toStdString(), target);
     };
     connect(inputsList_, &QListWidget::itemSelectionChanged, this, [this]() {
         SyncModelFromLists(inputsList_, framesList_, framesList_, inputsList_, updating_);
@@ -342,6 +428,13 @@ void SourcesListWidget::SetupUI() {
 }
 
 void SourcesListWidget::RefreshList() {
+    if (dragInProgress_) {
+        // Jangan bangun ulang daftar saat drag masih berjalan: item yang
+        // sedang di-drag akan terhapus dan drop berikutnya gagal. Tandai
+        // saja, lalu rebuild setelah drag selesai.
+        pendingRefresh_ = true;
+        return;
+    }
     updating_ = true;
     framesList_->clear();
     inputsList_->clear();

@@ -9,6 +9,8 @@
 #include <QShortcut>
 #include <QKeySequence>
 #include <QDropEvent>
+#include <QMouseEvent>
+#include <QApplication>
 #include <QDrag>
 #include <QMimeData>
 #include <QTimer>
@@ -20,29 +22,56 @@ namespace {
 
 class ReorderableCanvasListWidget : public QListWidget {
 public:
-    std::function<void(int fromRow, int toRow)> onReorder;
+    std::function<void(const QString& canvasId, int toRow)> onReorder;
+    std::function<void(bool active)> onDragActiveChanged;
 
     explicit ReorderableCanvasListWidget(QWidget* parent = nullptr) : QListWidget(parent) {}
 
 protected:
+    void mousePressEvent(QMouseEvent* event) override {
+        if (event->button() == Qt::LeftButton) {
+            suppressMoves_ = false;
+            pressPos_ = event->position().toPoint();
+            QModelIndex idx = indexAt(pressPos_);
+            pressRow_ = idx.isValid() ? idx.row() : -1;
+        }
+        QListWidget::mousePressEvent(event);
+    }
+
+    void mouseMoveEvent(QMouseEvent* event) override {
+        if ((event->buttons() & Qt::LeftButton) && pressRow_ >= 0) {
+            if (!dragActive_ &&
+                (event->position().toPoint() - pressPos_).manhattanLength() >=
+                    QApplication::startDragDistance()) {
+                dragActive_ = true;
+                int row = pressRow_;
+                pressRow_ = -1;
+                suppressMoves_ = true;
+                beginDrag(row);
+                dragActive_ = false;
+            }
+            return;
+        }
+        if ((event->buttons() & Qt::LeftButton) && suppressMoves_) return;
+        QListWidget::mouseMoveEvent(event);
+    }
+
+    void mouseReleaseEvent(QMouseEvent* event) override {
+        pressRow_ = -1;
+        suppressMoves_ = false;
+        QListWidget::mouseReleaseEvent(event);
+    }
+
     void startDrag(Qt::DropActions) override {
         // Lihat catatan di sources-list-widget.cpp: drag dijalankan manual
         // agar clearOrRemove() tidak menghapus baris asal setelah drop.
-        QModelIndexList indexes = selectedIndexes();
-        if (indexes.isEmpty()) return;
-        QMimeData* data = model()->mimeData(indexes);
-        if (!data) return;
-        QDrag* drag = new QDrag(this);
-        drag->setMimeData(data);
-        QRect rect = visualRect(indexes.first());
-        if (rect.isValid()) {
-            QPixmap pixmap = viewport()->grab(rect);
-            if (!pixmap.isNull()) {
-                drag->setPixmap(pixmap);
-                drag->setHotSpot(QPoint(pixmap.width() / 2, pixmap.height() / 2));
-            }
-        }
-        drag->exec(Qt::MoveAction, Qt::MoveAction);
+        if (dragActive_) return;
+        dragActive_ = true;
+        int row = pressRow_ >= 0 ? pressRow_ : currentRow();
+        pressRow_ = -1;
+        suppressMoves_ = true;
+        beginDrag(row);
+        dragActive_ = false;
     }
 
     void dropEvent(QDropEvent* event) override {
@@ -50,7 +79,6 @@ protected:
             event->ignore();
             return;
         }
-        int from = currentRow();
         int to = count();
         QModelIndex idx = indexAt(event->position().toPoint());
         if (idx.isValid()) {
@@ -62,11 +90,56 @@ protected:
         stopAutoScroll();
         setState(NoState);
         viewport()->update();
-        if (from >= 0 && from != to) {
-            auto reorder = onReorder;
-            QTimer::singleShot(0, this, [reorder, from, to]() { reorder(from, to); });
-        }
+
+        QString canvasId = dragSourceId_;
+        dragSourceId_.clear();
+        if (canvasId.isEmpty()) return;
+        auto reorder = onReorder;
+        QTimer::singleShot(0, this, [reorder, canvasId, to]() { reorder(canvasId, to); });
     }
+
+private:
+    void beginDrag(int row) {
+        auto* item = this->item(row);
+        if (!item) return;
+        QString canvasId = item->data(Qt::UserRole).toString();
+        if (canvasId.isEmpty()) return;
+        if (!item->isSelected()) {
+            setCurrentItem(item, QItemSelectionModel::ClearAndSelect);
+        }
+        QModelIndexList indexes = selectionModel()->selectedIndexes();
+        if (indexes.isEmpty()) return;
+        QMimeData* data = model()->mimeData(indexes);
+        if (!data) return;
+
+        dragSourceId_ = canvasId;
+
+        auto* drag = new QDrag(this);
+        drag->setMimeData(data);
+        QRect rect = visualRect(model()->index(row, 0));
+        if (rect.isValid()) {
+            QPixmap pixmap = viewport()->grab(rect);
+            if (!pixmap.isNull()) {
+                drag->setPixmap(pixmap);
+                drag->setHotSpot(QPoint(pixmap.width() / 2, pixmap.height() / 2));
+            }
+        }
+
+        if (onDragActiveChanged) onDragActiveChanged(true);
+        drag->exec(Qt::MoveAction, Qt::MoveAction);
+        if (onDragActiveChanged) onDragActiveChanged(false);
+
+        stopAutoScroll();
+        setState(NoState);
+        viewport()->update();
+        delete drag;
+    }
+
+    QPoint pressPos_;
+    int pressRow_ = -1;
+    bool dragActive_ = false;
+    bool suppressMoves_ = false;
+    QString dragSourceId_;
 };
 
 } // namespace
@@ -99,12 +172,16 @@ void CanvasListWidget::SetupUI() {
     listWidget_->setDragEnabled(true);
     listWidget_->setAcceptDrops(true);
     listWidget_->setContextMenuPolicy(Qt::CustomContextMenu);
-    reorderList->onReorder = [this](int from, int to) {
-        if (from < 0 || from >= listWidget_->count()) return;
-        auto* it = listWidget_->item(from);
-        if (!it) return;
-        std::string cid = it->data(Qt::UserRole).toString().toStdString();
-        DisplayModel::Instance().MoveCanvasToIndex(cid, to);
+    reorderList->onDragActiveChanged = [this](bool active) {
+        dragInProgress_ = active;
+        if (!active && pendingRefresh_) {
+            pendingRefresh_ = false;
+            QTimer::singleShot(0, this, [this]() { RefreshList(); });
+        }
+    };
+    reorderList->onReorder = [this](const QString& canvasId, int to) {
+        if (canvasId.isEmpty()) return;
+        DisplayModel::Instance().MoveCanvasToIndex(canvasId.toStdString(), to);
     };
     connect(listWidget_, &QListWidget::itemSelectionChanged, this, &CanvasListWidget::OnItemSelectionChanged);
     connect(listWidget_, &QListWidget::itemDoubleClicked, this, &CanvasListWidget::OnItemDoubleClicked);
@@ -143,6 +220,10 @@ void CanvasListWidget::SetupUI() {
 }
 
 void CanvasListWidget::RefreshList() {
+    if (dragInProgress_) {
+        pendingRefresh_ = true;
+        return;
+    }
     updating_ = true;
     listWidget_->clear();
 
