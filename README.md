@@ -9,7 +9,7 @@
 
 **Aeria Advanced Display** is an OBS Studio plugin for building layered **Virtual Canvases**, slicing them into multiple output regions (**Frames**), and mapping each region to a display or projector with **homography warping**, **mesh subdivision**, **frame masking**, and **output masking**. It is built for live streaming, esports, podcast production, installations, and projection-mapping workflows that usually require a separate application.
 
-The workflow is conceptually similar to the **Advanced Output** feature in Resolume Arena, but fully integrated with OBS: the final result is a regular OBS source named `Advanced Display - <canvas name>`, the main OBS canvas is never modified, and projectors are opened through the OBS API.
+The workflow provides an **Advanced Output**-style pipeline fully integrated with OBS: the final result is a regular OBS source named `Advanced Display - <canvas name>`, the main OBS canvas is never modified, and projectors are opened through the OBS API.
 
 Developed with pride by [**Aeria Creative**](https://linktr.ee/aeriacreative).
 
@@ -26,7 +26,7 @@ Developed with pride by [**Aeria Creative**](https://linktr.ee/aeriacreative).
 
 Mental model of the terms used by the plugin:
 
-- **Virtual Canvas** ≈ composition/canvas in Resolume.
+- **Virtual Canvas** ≈ the main composition workspace.
 - **Canvas Sources** ≈ layers/clips.
 - **Frame** ≈ output slice/screen layout.
 - **Input transform + crop** ≈ layer position and size.
