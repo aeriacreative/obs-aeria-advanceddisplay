@@ -1,6 +1,6 @@
 # Aeria Advanced Display untuk OBS Studio
 
-Plugin OBS untuk membuat **Virtual Canvas**, menyusun sumber secara berlapis, lalu memetakan hasilnya ke layer output/frame dengan *warping*, *mesh subdivision*, *frame masking*, dan projector multi-monitor. Dokumentasi ini disusun ulang dari source code aktual pada working tree `v0.3.9`, bukan dari README lama.
+Plugin OBS untuk membuat **Virtual Canvas**, menyusun sumber secara berlapis, lalu memetakan hasilnya ke layer output/frame dengan *warping*, *mesh subdivision*, *frame masking*, dan projector multi-monitor. Dokumentasi ini disusun ulang dari source code aktual pada working tree `v0.4.0`, bukan dari README lama.
 
 **Posisi singkat:** secara konsep, plugin ini mirip dengan fitur **Advanced Output** di Resolume Arena: konten disusun di satu canvas, dipotong menjadi beberapa area output, lalu dipetakan ke monitor/projector. Perbedaannya, alur ini disesuaikan penuh dengan OBS — hasil akhir tetap berupa source OBS biasa bernama `Advanced Display - <nama canvas>`, kanvas utama OBS tidak diubah, dan projector dibuka melalui API OBS.
 
@@ -13,7 +13,7 @@ Peta mentalnya:
 - **Homography/mesh** ≈ warp/keystone.
 - **ProjectorManager** ≈ pemetaan output ke monitor.
 
-> Catatan: `buildspec.json` dan `src/plugin-macros.h` saat ini menunjukkan versi `0.3.9`; `build_and_install.ps1` membaca versi langsung dari `buildspec.json`. README lama masih menyebut `v0.0.1` dan OBS 32/33+; klaim tersebut tidak lagi dipakai di sini.
+> Catatan: `buildspec.json` dan `src/plugin-macros.h` saat ini menunjukkan versi `0.4.0`; `build_and_install.ps1` membaca versi langsung dari `buildspec.json`. README lama masih menyebut `v0.0.1` dan OBS 32/33+; klaim tersebut tidak lagi dipakai di sini.
 
 ---
 
@@ -77,6 +77,21 @@ Fokus: merombak Canvas Source **TestCard** agar berfungsi seperti *Test Pattern 
 - **Virtual Canvas sebagai sumber** — menu **Virtual Canvas** di Add source; memilih canvas lain sebagai input (pengaturan seperti Program Out/Scene, plus pilihan **Canvas Feed**: `Canvas Input` (default) atau `Canvas Output`).
 - **UI full Bahasa Inggris** (label, tooltip, judul dialog).
 - Teks kredit di bawah editor: teks putih tipis **bisa diklik** (membuka github.com/aeriacreative).
+
+---
+
+## Perubahan v0.4.0 — Undo/redo menyeluruh & drag daftar dihapus
+
+Fokus: membuat mekanisme undo/redo mencatat setiap perubahan state dan menghapus drag & drop daftar yang belum andal.
+
+- **Drag & drop daftar dihapus**: **Virtual Canvas**, zona Frame/MSK, dan zona input **Canvas Sources** kembali menjadi daftar biasa tanpa drag. Pengurutan tetap lewat tombol **Up/Down** di bawah daftar dan menu **Order → Move Up/Move Down**.
+- **Undo/redo diperbaiki**: langkah undo tidak lagi melompati satu snapshot, sehingga satu undo hanya membatalkan satu perubahan (bukan dua perubahan sekaligus). Redo mengembalikan state dengan benar.
+- **Semua perubahan transform input dicatat**: posisi, ukuran, crop, rotation, flip, dan masking lewat spinbox/tombol kini masuk undo. Edit beruntun pada kontrol yang sama digabung menjadi satu entri.
+- **Perubahan output dicatat**: corner pin, posisi/ukuran/scale/rotation output, flip output, dan Reset Perspective kini masuk undo.
+- **Subdivision & mesh tercatat**: perubahan subdivision X/Y, Reset Subdivision, serta geser titik mesh/corner di viewport masing-masing menjadi langkah undo sendiri.
+- **Masking tercatat**: perubahan shape/feather/invert, masking Frame, geser titik mask, tambah titik (klik dua kali), hapus titik (klik kanan), dan Reset Mask kini masuk undo.
+- **TestCard & Canvas Feed tercatat**: perubahan properti TestCard dan pilihan Canvas Feed kini bisa di-undo.
+- **Preview tidak melompat setelah undo**: zoom/pan dipertahankan dan langsung disinkronkan setelah undo/redo, jadi preview tidak lagi pindah ke pojok sampai digeser.
 
 ---
 
@@ -377,8 +392,8 @@ Skrip melakukan:
 
 Versi ZIP yang dihasilkan working tree ini:
 
-- `aeria-advanceddisplay-v0.3.9-windows-x64.zip`
-- `aeria-advanceddisplay-v0.3.9-programdata-x64.zip`
+- `aeria-advanceddisplay-v0.4.0-windows-x64.zip`
+- `aeria-advanceddisplay-v0.4.0-programdata-x64.zip`
 
 ### Path instalasi
 

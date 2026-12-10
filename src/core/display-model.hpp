@@ -7,6 +7,7 @@
 #include <optional>
 #include <vector>
 #include <string>
+#include <cstdint>
 
 namespace AeriaDisplay {
 
@@ -100,6 +101,9 @@ public:
     bool CanRedo() const;
     void Undo();
     void Redo();
+    // Incremented only when Undo/Redo actually restores a snapshot. UI edit-burst
+    // coalescing watches this to start a fresh undo entry after a history jump.
+    uint64_t GetHistoryGeneration() const { return history_generation_; }
 
 signals:
     void ConfigChanged();
@@ -127,6 +131,7 @@ private:
     std::vector<std::string> undo_stack_;
     std::vector<std::string> redo_stack_;
     bool is_undoing_redoing_ = false;
+    uint64_t history_generation_ = 0;
     std::optional<VirtualCanvas> copied_canvas_;
     std::optional<CanvasSource> copied_source_;
     // Recursive: several accessors nest (e.g. GetSelectedSource -> GetActiveCanvas

@@ -12,6 +12,7 @@
 #include <QSlider>
 #include <QElapsedTimer>
 #include <QString>
+#include <cstdint>
 #include "style-constants.hpp"
 
 namespace AeriaDisplay {
@@ -41,6 +42,10 @@ private:
     void SetupInputPage();
     void SetupOutputPage();
     void SetupTestCardPage();
+    // Coalesce a continuous edit gesture (typing / slider drag) into one undo
+    // entry. A different key or a pause longer than the burst window starts a
+    // new entry.
+    void PushUndoForEdit(const QString& key, const char* description);
 
     QLabel* titleLabel_ = nullptr;
     QLabel* subTitleLabel_ = nullptr;
@@ -73,9 +78,10 @@ private:
     QCheckBox* chkMaskInvert_ = nullptr;
     QPushButton* btnMaskReset_ = nullptr;
 
-    // Coalesce rapid mask edits (typing / slider drag) into one undo entry.
-    QElapsedTimer maskEditTimer_;
-    QString maskUndoTarget_;
+    // Coalesce rapid edits (typing / slider drag) into one undo entry.
+    QElapsedTimer editUndoTimer_;
+    QString editUndoTarget_;
+    uint64_t lastHistoryGeneration_ = 0;
 
     // Output Page Controls
     QWidget* outputPage_ = nullptr;

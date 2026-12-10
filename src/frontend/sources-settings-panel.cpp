@@ -113,8 +113,10 @@ void SourcesSettingsPanel::SetupInputPage() {
         auto* s = DisplayModel::Instance().GetSelectedSource();
         auto* c = DisplayModel::Instance().GetActiveCanvas();
         if (!s || !c || s->type != SourceType::Canvas) return;
-        DisplayModel::Instance().UpdateSourceCanvasFeed(
-            c->id, s->id, (idx == 1) ? CanvasFeed::Output : CanvasFeed::Input);
+        CanvasFeed feed = (idx == 1) ? CanvasFeed::Output : CanvasFeed::Input;
+        if (s->canvas_feed == feed) return;
+        PushUndoForEdit("feed:" + QString::fromStdString(s->id), "Canvas Feed");
+        DisplayModel::Instance().UpdateSourceCanvasFeed(c->id, s->id, feed);
     });
 
     // --- Grup Crop/Rotation/Flip: hanya tampil untuk non-Frame source ---
@@ -641,6 +643,20 @@ void SourcesSettingsPanel::OnTestCardChanged() {
     tc.label_scale    = sliderTcLabelScale_->value() / 100.0f;
     tc.gradient_sweep     = chkTcGradient_->isChecked();
     tc.gradient_per_frame = (cbTcGradientScope_->currentIndex() == 1);
+    const TestCardSettings& old = src->testcard;
+    bool changed =
+        tc.brightness != old.brightness ||
+        tc.cabinet_size != old.cabinet_size ||
+        tc.draw_checker != old.draw_checker ||
+        tc.draw_crosshair != old.draw_crosshair ||
+        tc.draw_circle != old.draw_circle ||
+        tc.show_label != old.show_label ||
+        std::fabs(tc.label_scale - old.label_scale) > 0.001f ||
+        tc.gradient_sweep != old.gradient_sweep ||
+        tc.gradient_per_frame != old.gradient_per_frame;
+    if (changed) {
+        PushUndoForEdit("tc:" + QString::fromStdString(src->id), "Edit TestCard");
+    }
     auto* canvas = DisplayModel::Instance().GetActiveCanvas();
     if (canvas) DisplayModel::Instance().UpdateTestCardSettings(canvas->id, src->id, tc);
 }
@@ -668,18 +684,33 @@ void SourcesSettingsPanel::OnOutputMaskChanged() {
 
     // Undo burst: perubahan shape/feather/invert beruntun digabung menjadi satu
     // entri supaya satu undo tidak menghapus seluruh pengaturan mask.
-    const QString key = "om:" + QString::fromStdString(src->id);
-    bool newBurst = (maskUndoTarget_ != key) || !maskEditTimer_.isValid() || maskEditTimer_.elapsed() > 600;
-    if (newBurst) {
-        DisplayModel::Instance().PushUndoState("Edit Output Mask");
-        maskUndoTarget_ = key;
-    }
-    maskEditTimer_.restart();
+    PushUndoForEdit("om:" + QString::fromStdString(src->id), "Edit Output Mask");
 
     DisplayModel::Instance().UpdateOutputMaskSettings(canvas->id, src->id, om);
 }
 
+void SourcesSettingsPanel::PushUndoForEdit(const QString& key, const char* description) {
+    const bool sameBurst = (editUndoTarget_ == key) && editUndoTimer_.isValid() &&
+                           editUndoTimer_.elapsed() <= 600;
+    if (sameBurst) {
+        editUndoTimer_.restart();
+        return;
+    }
+    DisplayModel::Instance().PushUndoState(description);
+    editUndoTarget_ = key;
+    editUndoTimer_.restart();
+}
+
 void SourcesSettingsPanel::RefreshPanel() {
+    // After Undo/Redo the model history jumped; never merge a new edit with the
+    // burst that was in progress before the jump.
+    const uint64_t historyGen = DisplayModel::Instance().GetHistoryGeneration();
+    if (historyGen != lastHistoryGeneration_) {
+        lastHistoryGeneration_ = historyGen;
+        editUndoTarget_.clear();
+        editUndoTimer_.invalidate();
+    }
+
     updating_ = true;
     auto* src = DisplayModel::Instance().GetSelectedSource();
     if (!src) {
@@ -858,28 +889,33 @@ void SourcesSettingsPanel::OnInputValuesChanged() {
         in.mask_bottom = static_cast<float>(spinMaskBottom_->value());
         in.mask_feather = static_cast<float>(spinMaskFeather_->value());
         in.mask_invert = chkMaskInvert_->isChecked();
+    }
 
-        // Daftarkan perubahan masking ke undo. Edit beruntun (mengetik angka
-        // atau menggeser slider) digabung menjadi satu entri per burst supaya
-        // satu langkah undo tidak menghapus seluruh masking sekaligus.
-        bool maskChanged =
-            std::fabs(in.mask_left   - src->input.mask_left)   > 0.01f ||
-            std::fabs(in.mask_top    - src->input.mask_top)    > 0.01f ||
-            std::fabs(in.mask_right  - src->input.mask_right)  > 0.01f ||
-            std::fabs(in.mask_bottom - src->input.mask_bottom) > 0.01f ||
-            std::fabs(in.mask_feather - src->input.mask_feather) > 0.01f ||
-            (in.mask_invert != src->input.mask_invert);
-        if (maskChanged) {
-            const QString srcId = QString::fromStdString(src->id);
-            bool newBurst = (maskUndoTarget_ != srcId) ||
-                            !maskEditTimer_.isValid() ||
-                            maskEditTimer_.elapsed() > 600;
-            if (newBurst) {
-                DisplayModel::Instance().PushUndoState("Mask Frame");
-                maskUndoTarget_ = srcId;
-            }
-            maskEditTimer_.restart();
-        }
+    // Every input mutation (position, size, crop, rotation, flip, mask) is
+    // recorded. Rapid edits of the same control are coalesced into one undo
+    // entry so a single undo does not wipe the whole transform/mask.
+    bool changed =
+        std::fabs(in.x - src->input.x) > 0.01f ||
+        std::fabs(in.y - src->input.y) > 0.01f ||
+        std::fabs(in.width - src->input.width) > 0.01f ||
+        std::fabs(in.height - src->input.height) > 0.01f ||
+        std::fabs(in.crop_left - src->input.crop_left) > 0.01f ||
+        std::fabs(in.crop_top - src->input.crop_top) > 0.01f ||
+        std::fabs(in.crop_right - src->input.crop_right) > 0.01f ||
+        std::fabs(in.crop_bottom - src->input.crop_bottom) > 0.01f ||
+        std::fabs(in.rotation - src->input.rotation) > 0.01f ||
+        (in.flip_h != src->input.flip_h) ||
+        (in.flip_v != src->input.flip_v) ||
+        std::fabs(in.mask_left - src->input.mask_left) > 0.01f ||
+        std::fabs(in.mask_top - src->input.mask_top) > 0.01f ||
+        std::fabs(in.mask_right - src->input.mask_right) > 0.01f ||
+        std::fabs(in.mask_bottom - src->input.mask_bottom) > 0.01f ||
+        std::fabs(in.mask_feather - src->input.mask_feather) > 0.01f ||
+        (in.mask_invert != src->input.mask_invert);
+    if (changed) {
+        const bool isFrame = IsFrameType(src->type);
+        const QString key = QString::fromStdString(src->id) + (isFrame ? ":mask" : ":input");
+        PushUndoForEdit(key, isFrame ? "Mask Frame" : "Edit Input Transform");
     }
 
     DisplayModel::Instance().UpdateSourceInput(canvas->id, src->id, in);
@@ -900,6 +936,18 @@ void SourcesSettingsPanel::OnOutputCornerChanged() {
     out.corners[2].y = static_cast<float>(spinBR_Y_->value());
     out.corners[3].x = static_cast<float>(spinBL_X_->value());
     out.corners[3].y = static_cast<float>(spinBL_Y_->value());
+
+    bool changed = false;
+    for (int i = 0; i < 4; ++i) {
+        if (std::fabs(out.corners[i].x - src->output.corners[i].x) > 0.01f ||
+            std::fabs(out.corners[i].y - src->output.corners[i].y) > 0.01f) {
+            changed = true;
+            break;
+        }
+    }
+    if (changed) {
+        PushUndoForEdit("oc:" + QString::fromStdString(src->id), "Edit Output Corners");
+    }
 
     out.UpdateDerivedTransform();
     out.RebuildGridPoints();
@@ -951,6 +999,27 @@ void SourcesSettingsPanel::OnOutputTransformChanged() {
     out.scale_y = newScaleY;
     out.rotation = newRot;
 
+    bool changed =
+        std::fabs(out.pos_x - src->output.pos_x) > 0.01f ||
+        std::fabs(out.pos_y - src->output.pos_y) > 0.01f ||
+        std::fabs(out.width - src->output.width) > 0.01f ||
+        std::fabs(out.height - src->output.height) > 0.01f ||
+        std::fabs(out.scale_x - src->output.scale_x) > 0.01f ||
+        std::fabs(out.scale_y - src->output.scale_y) > 0.01f ||
+        std::fabs(out.rotation - src->output.rotation) > 0.01f;
+    if (!changed) {
+        for (int i = 0; i < 4; ++i) {
+            if (std::fabs(out.corners[i].x - src->output.corners[i].x) > 0.01f ||
+                std::fabs(out.corners[i].y - src->output.corners[i].y) > 0.01f) {
+                changed = true;
+                break;
+            }
+        }
+    }
+    if (changed) {
+        PushUndoForEdit("ot:" + QString::fromStdString(src->id), "Edit Output Transform");
+    }
+
     out.RebuildGridPoints();
     DisplayModel::Instance().UpdateSourceOutput(canvas->id, src->id, out);
 }
@@ -1000,6 +1069,7 @@ void SourcesSettingsPanel::OnResetPerspective() {
     auto* canvas = DisplayModel::Instance().GetActiveCanvas();
     if (!src || !canvas || src->locked) return;
 
+    DisplayModel::Instance().PushUndoState("Reset Perspective");
     src->output.ResetCorners(src->input.width, src->input.height, src->input.x, src->input.y);
     DisplayModel::Instance().UpdateSourceOutput(canvas->id, src->id, src->output);
     RefreshPanel();
@@ -1029,6 +1099,9 @@ void SourcesSettingsPanel::OnOutputFlipChanged() {
     OutputTransform out = src->output;
     out.flip_h = btnOutFlipH_->isChecked();
     out.flip_v = btnOutFlipV_->isChecked();
+    if (out.flip_h != src->output.flip_h || out.flip_v != src->output.flip_v) {
+        PushUndoForEdit("of:" + QString::fromStdString(src->id), "Edit Output Flip");
+    }
     DisplayModel::Instance().UpdateSourceOutput(canvas->id, src->id, out);
 }
 

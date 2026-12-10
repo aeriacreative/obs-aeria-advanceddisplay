@@ -31,7 +31,7 @@ public:
     void SetZoom(float zoom);
     float GetZoom() const { return zoom_; }
     QPointF GetPanOffset() const { return pan_offset_; }
-    void SetPanOffset(const QPointF& pan) { pan_offset_ = pan; }
+    void SetPanOffset(const QPointF& pan) { pan_offset_ = pan; SyncRenderState(); }
     void ZoomFit();
     void SetPresetScale(const QString& preset);
 

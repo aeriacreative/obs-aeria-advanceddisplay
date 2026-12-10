@@ -1265,31 +1265,58 @@ void DisplayModel::Undo() {
     if (!CanUndo()) return;
 
     is_undoing_redoing_ = true;
-    redo_stack_.push_back(undo_stack_.back());
+
+    // The top of the undo stack is the snapshot taken just BEFORE the most
+    // recent change. Move the CURRENT state to redo and restore that snapshot.
+    // (The old implementation moved the snapshot itself to redo and then
+    // restored one entry further back, which skipped a history step.)
+    redo_stack_.push_back(DisplaySerializer::SaveToJsonString(config_));
+    const std::string prevState = undo_stack_.back();
     undo_stack_.pop_back();
 
     DisplayConfig prevConfig;
-    if (DisplaySerializer::LoadFromJsonString(prevConfig, undo_stack_.back())) {
-        {
-            std::lock_guard<std::recursive_mutex> lock(config_mutex_);
-            config_ = prevConfig;
-            std::vector<std::string> validSel;
-            for (const auto& sid : selected_source_ids_) {
-                if (GetSourceById(config_.active_canvas_id, sid)) {
-                    validSel.push_back(sid);
-                }
-            }
-            selected_source_ids_ = std::move(validSel);
-            if (!selected_source_id_.empty() && !GetSourceById(config_.active_canvas_id, selected_source_id_)) {
-                selected_source_id_ = selected_source_ids_.empty() ? "" : selected_source_ids_.back();
+    const bool loaded = DisplaySerializer::LoadFromJsonString(prevConfig, prevState);
+    if (!loaded) {
+        // Defensive: our own snapshots are always valid, but keep the stacks
+        // consistent if parsing ever fails.
+        undo_stack_.push_back(redo_stack_.back());
+        redo_stack_.pop_back();
+        is_undoing_redoing_ = false;
+        emit UndoRedoStateChanged();
+        return;
+    }
+
+    std::string oldActive;
+    std::string newActive;
+    {
+        std::lock_guard<std::recursive_mutex> lock(config_mutex_);
+        oldActive = config_.active_canvas_id;
+        config_ = prevConfig;
+        std::vector<std::string> validSel;
+        for (const auto& sid : selected_source_ids_) {
+            if (GetSourceById(config_.active_canvas_id, sid)) {
+                validSel.push_back(sid);
             }
         }
-        emit ConfigChanged();
-        emit CanvasListChanged();
-        emit ActiveCanvasChanged(config_.active_canvas_id);
-        emit SourceListChanged();
-        emit SelectedSourceChanged(selected_source_id_);
+        selected_source_ids_ = std::move(validSel);
+        if (!selected_source_id_.empty() &&
+            !GetSourceById(config_.active_canvas_id, selected_source_id_)) {
+            selected_source_id_ = selected_source_ids_.empty() ? "" : selected_source_ids_.back();
+        }
+        newActive = config_.active_canvas_id;
     }
+
+    ++history_generation_;
+    emit ConfigChanged();
+    emit CanvasListChanged();
+    if (oldActive != newActive) {
+        emit ActiveCanvasChanged(newActive);
+    }
+    emit SourceListChanged();
+    // Refresh viewport + settings panel even when the selection did not change.
+    emit SourceTransformChanged("");
+    emit SelectedSourceChanged(selected_source_id_);
+
     is_undoing_redoing_ = false;
     emit UndoRedoStateChanged();
 }
@@ -1298,32 +1325,52 @@ void DisplayModel::Redo() {
     if (!CanRedo()) return;
 
     is_undoing_redoing_ = true;
-    std::string nextState = redo_stack_.back();
+
+    const std::string nextState = redo_stack_.back();
     redo_stack_.pop_back();
-    undo_stack_.push_back(nextState);
+    // The redo snapshot becomes the current state; record the state we leave.
+    undo_stack_.push_back(DisplaySerializer::SaveToJsonString(config_));
 
     DisplayConfig nextConfig;
-    if (DisplaySerializer::LoadFromJsonString(nextConfig, nextState)) {
-        {
-            std::lock_guard<std::recursive_mutex> lock(config_mutex_);
-            config_ = nextConfig;
-            std::vector<std::string> validSel;
-            for (const auto& sid : selected_source_ids_) {
-                if (GetSourceById(config_.active_canvas_id, sid)) {
-                    validSel.push_back(sid);
-                }
-            }
-            selected_source_ids_ = std::move(validSel);
-            if (!selected_source_id_.empty() && !GetSourceById(config_.active_canvas_id, selected_source_id_)) {
-                selected_source_id_ = selected_source_ids_.empty() ? "" : selected_source_ids_.back();
+    const bool loaded = DisplaySerializer::LoadFromJsonString(nextConfig, nextState);
+    if (!loaded) {
+        undo_stack_.pop_back();
+        redo_stack_.push_back(nextState);
+        is_undoing_redoing_ = false;
+        emit UndoRedoStateChanged();
+        return;
+    }
+
+    std::string oldActive;
+    std::string newActive;
+    {
+        std::lock_guard<std::recursive_mutex> lock(config_mutex_);
+        oldActive = config_.active_canvas_id;
+        config_ = nextConfig;
+        std::vector<std::string> validSel;
+        for (const auto& sid : selected_source_ids_) {
+            if (GetSourceById(config_.active_canvas_id, sid)) {
+                validSel.push_back(sid);
             }
         }
-        emit ConfigChanged();
-        emit CanvasListChanged();
-        emit ActiveCanvasChanged(config_.active_canvas_id);
-        emit SourceListChanged();
-        emit SelectedSourceChanged(selected_source_id_);
+        selected_source_ids_ = std::move(validSel);
+        if (!selected_source_id_.empty() &&
+            !GetSourceById(config_.active_canvas_id, selected_source_id_)) {
+            selected_source_id_ = selected_source_ids_.empty() ? "" : selected_source_ids_.back();
+        }
+        newActive = config_.active_canvas_id;
     }
+
+    ++history_generation_;
+    emit ConfigChanged();
+    emit CanvasListChanged();
+    if (oldActive != newActive) {
+        emit ActiveCanvasChanged(newActive);
+    }
+    emit SourceListChanged();
+    emit SourceTransformChanged("");
+    emit SelectedSourceChanged(selected_source_id_);
+
     is_undoing_redoing_ = false;
     emit UndoRedoStateChanged();
 }

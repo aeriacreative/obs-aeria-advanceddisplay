@@ -1834,6 +1834,7 @@ void InteractiveViewport::keyPressEvent(QKeyEvent* event) {
                         InputTransform t = selSrc->input;
                         t.x += ndx;
                         t.y += ndy;
+                        DisplayModel::Instance().PushUndoState("Move Source");
                         DisplayModel::Instance().UpdateSourceInput(canvas->id, selSrc->id, t);
                     } else if (IsOutputTransformType(selSrc->type)) {
                         OutputTransform ot = selSrc->output;
@@ -1846,6 +1847,7 @@ void InteractiveViewport::keyPressEvent(QKeyEvent* event) {
                             gp.y += ndy;
                         }
                         ot.UpdateDerivedTransform();
+                        DisplayModel::Instance().PushUndoState("Move Frame");
                         DisplayModel::Instance().UpdateSourceOutput(canvas->id, selSrc->id, ot);
                     }
                     event->accept();
