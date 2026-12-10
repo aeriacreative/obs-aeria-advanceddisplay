@@ -184,6 +184,78 @@ Compress-Archive -Path "$StagingProgramData\*" -DestinationPath $ProgramDataZip 
 Remove-Item -Path $StagingProgramData -Recurse -Force
 Write-Host "  -> Created ProgramData ZIP: $ProgramDataZip" -ForegroundColor Green
 
+# 4C. Windows GUI Installer (.exe) targeting ProgramData using icon.png
+$CscExe = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+$InstallerCs = Join-Path $PluginDir "installer\Installer.cs"
+$InstallerManifest = Join-Path $PluginDir "installer\app.manifest"
+$IconPng = Join-Path $PluginDir "icon.png"
+if ((Test-Path $CscExe) -and (Test-Path $InstallerCs) -and (Test-Path $InstallerManifest)) {
+    Write-Host "  -> Building Windows Installer (.exe)..." -ForegroundColor Yellow
+    $InstallerBuildDir = Join-Path (Join-Path $PluginDir "build_x64") "installer_build"
+    New-Item -ItemType Directory -Path $InstallerBuildDir -Force | Out-Null
+
+    # Update version string in Installer.cs dynamically
+    $TempInstallerCs = Join-Path $InstallerBuildDir "Installer.cs"
+    (Get-Content $InstallerCs -Raw) -replace "v\d+\.\d+\.\d+", "v$Version" | Set-Content $TempInstallerCs -Encoding UTF8
+
+    # Convert icon.png to PNG-backed .ico (256x256)
+    $IconIco = Join-Path $InstallerBuildDir "app.ico"
+    $IconArgs = @()
+    if (Test-Path $IconPng) {
+        Add-Type -AssemblyName System.Drawing
+        $srcBmp = [System.Drawing.Bitmap]::FromFile($IconPng)
+        $resized = New-Object System.Drawing.Bitmap($srcBmp, 256, 256)
+        $ms = New-Object System.IO.MemoryStream
+        $resized.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+        $pngBytes = $ms.ToArray()
+        $ms.Dispose(); $resized.Dispose(); $srcBmp.Dispose()
+
+        $fs = [System.IO.File]::Create($IconIco)
+        $bw = New-Object System.IO.BinaryWriter($fs)
+        $bw.Write([uint16]0)   # Reserved
+        $bw.Write([uint16]1)   # Type: Icon
+        $bw.Write([uint16]1)   # Count: 1
+        $bw.Write([byte]0)     # Width: 256 (0)
+        $bw.Write([byte]0)     # Height: 256 (0)
+        $bw.Write([byte]0)     # ColorCount
+        $bw.Write([byte]0)     # Reserved
+        $bw.Write([uint16]1)   # Planes
+        $bw.Write([uint16]32)  # BitCount
+        $bw.Write([uint32]$pngBytes.Length)
+        $bw.Write([uint32]22)  # Offset
+        $bw.Write($pngBytes)
+        $bw.Close(); $fs.Close()
+        $IconArgs += "/win32icon:$IconIco"
+    } else {
+        Write-Warning "icon.png not found at $IconPng; installer will use the default icon."
+    }
+
+    $InstallerExe = Join-Path $DistDir "aeria-advanceddisplay-v$Version-windows-x64-installer.exe"
+    if (Test-Path $InstallerExe) { Remove-Item $InstallerExe -Force }
+
+    $CscArgs = @(
+        "/nologo",
+        "/target:winexe",
+        "/optimize+",
+        "/out:$InstallerExe",
+        "/win32manifest:$InstallerManifest",
+        "/resource:$ProgramDataZip,payload.zip",
+        "/reference:System.Windows.Forms.dll",
+        "/reference:System.Drawing.dll",
+        "/reference:System.IO.Compression.dll",
+        "/reference:System.IO.Compression.FileSystem.dll"
+    ) + $IconArgs + @("$TempInstallerCs")
+
+    & $CscExe $CscArgs
+    if ($LASTEXITCODE -eq 0) {
+        Write-Host "  -> Created Windows Installer EXE: $InstallerExe" -ForegroundColor Green
+    } else {
+        Write-Warning "csc.exe failed to compile installer (exit code $LASTEXITCODE)"
+    }
+} else {
+    Write-Warning "Skipping Windows Installer (.exe): csc.exe, installer\\Installer.cs or installer\\app.manifest not found."
+}
+
 Write-Host "=============================================" -ForegroundColor Green
 Write-Host "  Build & Install Complete!" -ForegroundColor Green
 Write-Host "=============================================" -ForegroundColor Green

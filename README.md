@@ -100,7 +100,15 @@ The plugin **does not change the main OBS canvas resolution**. All composition h
 
 Download the packages from the [**Releases**](https://github.com/aeriacreative/obs-aeria-advanceddisplay/releases) page. Close OBS Studio before installing the plugin.
 
-### Option A — ProgramData ZIP (OBS 33+, recommended)
+### Option A — Windows Installer (.exe, recommended)
+A guided installer that places the plugin in the modern ProgramData layout and embeds the Aeria Creative icon.
+
+1. Download `aeria-advanceddisplay-v0.4.0-windows-x64-installer.exe`.
+2. Run the installer (it requests administrator rights) and click **Install Plugin**.
+3. The installer writes to `C:\ProgramData\obs-studio\plugins\aeria-advanceddisplay`. Use **Browse...** to choose another plugins folder if needed.
+4. Close OBS Studio first if it is running, then launch it after installation.
+
+### Option B — ProgramData ZIP (OBS 33+)
 This modern layout keeps the plugin safe across OBS updates.
 
 1. Download `aeria-advanceddisplay-v0.4.0-programdata-x64.zip`.
@@ -120,7 +128,7 @@ This modern layout keeps the plugin safe across OBS updates.
    ```
 4. Launch OBS Studio.
 
-### Option B — Windows x64 ZIP (portable / older OBS)
+### Option C — Windows x64 ZIP (portable / older OBS)
 For portable installs or OBS versions that use the legacy layout.
 
 1. Download `aeria-advanceddisplay-v0.4.0-windows-x64.zip`.
@@ -207,9 +215,10 @@ The script will:
 1. Run `cmake --preset windows-x64`.
 2. Build `RelWithDebInfo` with MSVC.
 3. Install the plugin into the detected portable OBS folder (or the folder passed via `-ObsDir`).
-4. Create two ZIPs in `dist/`:
+4. Create the release artifacts in `dist/`:
    - `aeria-advanceddisplay-v0.4.0-windows-x64.zip`
    - `aeria-advanceddisplay-v0.4.0-programdata-x64.zip`
+   - `aeria-advanceddisplay-v0.4.0-windows-x64-installer.exe` (built with `csc.exe`, using `installer\Installer.cs`, `installer\app.manifest`, and the root `icon.png`)
 
 Optional parameters:
 ```powershell
@@ -264,6 +273,10 @@ aeria-advanceddisplay/
 │  │  └─ video-feed-capture.*   # Preview source refcount
 │  ├─ plugin-main.*             # Entry point, Tools menu, config
 │  └─ plugin-macros.h           # Metadata & version
+├─ installer/                   # Windows installer (.exe) source
+│  ├─ Installer.cs              # WinForms install wizard
+│  └─ app.manifest              # Administrator manifest
+├─ icon.png                     # Installer/plugin icon
 ├─ build_and_install.ps1        # Build, install, packaging
 ├─ buildspec.json               # OBS build specification
 ├─ CMakeLists.txt
