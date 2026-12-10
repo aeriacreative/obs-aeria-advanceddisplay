@@ -1,4 +1,4 @@
-# Git ignore for aeria-surroundupmix
+# Git ignore for aeria-advanceddisplay
 
 # Build directories
 build*/
@@ -44,6 +44,8 @@ Desktop.ini
 
 # Internal notes & concepts
 AGENT.md
+Agent.md
+agent.md
 .concept/
 
 # Local agent/tool config (may contain secrets such as API keys)
@@ -51,5 +53,4 @@ opencode.json
 opencode.jsonc
 opencode.local.json
 opencode.local.jsonc
-.opencode/opencode.json
-.opencode/opencode.jsonc
+.opencode/
