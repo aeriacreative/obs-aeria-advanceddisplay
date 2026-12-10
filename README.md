@@ -1,4 +1,4 @@
-# Aeria Advanced Display untuk OBS Studio
+# Aeria Advanced Display for OBS Studio
 
 [![Version](https://img.shields.io/badge/version-0.4.0-white.svg)](https://github.com/aeriacreative/obs-aeria-advanceddisplay)
 [![OBS Studio](https://img.shields.io/badge/OBS%20Studio-31%20%7C%2032%20%7C%2033%2B-green.svg)](https://obsproject.com)
@@ -7,109 +7,109 @@
 [![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-Donate-yellow.svg?logo=buy-me-a-coffee)](https://buymeacoffee.com/aeriacreative)
 [![Creator](https://img.shields.io/badge/Created%20by-Aeria%20Creative-00d2ff.svg)](https://linktr.ee/aeriacreative)
 
-**Aeria Advanced Display** adalah plugin OBS Studio untuk membangun **Virtual Canvas** berlapis, memotongnya menjadi beberapa area output (**Frame**), lalu memetakan setiap potongan ke layar/projector dengan **homography warping**, **mesh subdivision**, **frame masking**, dan **output masking**. Plugin ini ditujukan untuk live streaming, esports, podcast, instalasi, dan kebutuhan projection mapping yang biasanya menuntut software terpisah.
+**Aeria Advanced Display** is an OBS Studio plugin for building layered **Virtual Canvases**, slicing them into multiple output regions (**Frames**), and mapping each region to a display or projector with **homography warping**, **mesh subdivision**, **frame masking**, and **output masking**. It is built for live streaming, esports, podcast production, installations, and projection-mapping workflows that usually require a separate application.
 
-Alur kerjanya mirip fitur **Advanced Output** di Resolume Arena, tetapi sepenuhnya menyatu dengan OBS: hasil akhir tetap berupa source OBS biasa bernama `Advanced Display - <nama canvas>`, kanvas utama OBS tidak diubah, dan projector dibuka melalui API OBS.
+The workflow is conceptually similar to the **Advanced Output** feature in Resolume Arena, but fully integrated with OBS: the final result is a regular OBS source named `Advanced Display - <canvas name>`, the main OBS canvas is never modified, and projectors are opened through the OBS API.
 
-Dikembangkan oleh [**Aeria Creative**](https://linktr.ee/aeriacreative).
+Developed with pride by [**Aeria Creative**](https://linktr.ee/aeriacreative).
 
 ---
 
 <div align="center">
-  <img src="assets/aeria-advanceddisplay-hero.png" alt="Aeria Advanced Display v0.4.0 di OBS Studio" width="900" />
-  <p><em>Aeria Advanced Display v0.4.0 — tiga Frame dengan perspektif, mesh subdivision, dan output masking di dalam OBS Studio</em></p>
+  <img src="assets/aeria-advanceddisplay-hero.png" alt="Aeria Advanced Display v0.4.0 in OBS Studio" width="900" />
+  <p><em>Aeria Advanced Display v0.4.0 — three perspective-warped Frames with mesh subdivision and output masking inside OBS Studio</em></p>
 </div>
 
 ---
 
-## Posisi Singkat
+## At a Glance
 
-Peta mental dari istilah yang dipakai plugin:
+Mental model of the terms used by the plugin:
 
-- **Virtual Canvas** ≈ composition/canvas di Resolume.
-- **Canvas Sources** ≈ layer/clip.
-- **Frame** ≈ slice/screen layout output.
-- **Input transform + crop** ≈ posisi dan ukuran layer.
+- **Virtual Canvas** ≈ composition/canvas in Resolume.
+- **Canvas Sources** ≈ layers/clips.
+- **Frame** ≈ output slice/screen layout.
+- **Input transform + crop** ≈ layer position and size.
 - **Homography/mesh** ≈ warp/keystone.
-- **ProjectorManager** ≈ pemetaan output ke monitor.
+- **ProjectorManager** ≈ output mapping to monitors.
 
-Plugin **tidak mengubah resolusi kanvas utama OBS**. Semua komposisi terjadi di dalam Virtual Canvas milik plugin.
+The plugin **does not change the main OBS canvas resolution**. All composition happens inside the plugin's own Virtual Canvas.
 
 ---
 
-## Fitur Utama
+## Key Features
 
 ### Virtual Canvas & Canvas Sources
-- Buat, hapus, duplikasi, dan copy-paste beberapa **Virtual Canvas** dengan resolusi masing-masing (default `1920x1080`).
-- Preset ukuran: `1920x1080`, `1280x720`, `2560x1440`, `3840x2160`, `3840x1080`, `5760x1080`, dan `Custom` (`100`–`16384` px).
-- Tipe sumber: **Frame**, **Program Out**, **Scene**, **Virtual Canvas lain** (feed Input/Output), **OBS Source**, **TestCard**, dan **Output Masking (MSK)**.
-- Setiap sumber punya input transform (`x`, `y`, `width`, `height`, crop, rotation, flip, opacity), status **visible/locked**, serta output transform untuk Frame.
-- Urutan layer konsisten: sumber paling atas pada daftar tampil paling atas di Canvas Input, Canvas Output, dan projector.
+- Create, delete, duplicate, and copy-paste multiple **Virtual Canvases**, each with its own resolution (default `1920x1080`).
+- Size presets: `1920x1080`, `1280x720`, `2560x1440`, `3840x2160`, `3840x1080`, `5760x1080`, and `Custom` (`100`–`16384` px).
+- Source types: **Frame**, **Program Out**, **Scene**, **another Virtual Canvas** (Input/Output feed), **OBS Source**, **TestCard**, and **Output Masking (MSK)**.
+- Every source has an input transform (`x`, `y`, `width`, `height`, crop, rotation, flip, opacity), **visible/locked** state, and an output transform for Frames.
+- Layer order is consistent: the topmost source in the list is rendered on top in Canvas Input, Canvas Output, and projectors.
 
 ### Warping & Mesh Subdivision
-- **Transform**: memindah, men-scale, dan merotasi bounding box output.
-- **Edit Point**: menarik 4 titik sudut (corner pin) atau titik grid mesh.
-- **Homography**: dengan subdivision `1x1`, plugin menyelesaikan matriks `3x3` dari empat corner lalu menginversnya; shader `homography_warp.effect` memetakan tiap piksel output kembali ke UV input.
-- **Mesh**: subdivision `2`–`32` memakai `grid_points` dan `mesh_warp.effect`, dengan tiap sel dipecah menjadi `6x6` mikro-segment agar tekukan halus.
-- **Reset Perspective** dan **Reset Subdivision** mengembalikan geometri ke kondisi default tanpa mengubah jumlah subdivision.
+- **Transform**: move, scale, and rotate the output bounding box.
+- **Edit Point**: drag the four corner points (corner pin) or the mesh grid points.
+- **Homography**: with subdivision `1x1`, the plugin solves a `3x3` matrix from the four corners and inverts it; `homography_warp.effect` maps each output pixel back to input UV.
+- **Mesh**: subdivision `2`–`32` uses `grid_points` and `mesh_warp.effect`, with each cell split into `6x6` micro-segments for smooth bending.
+- **Reset Perspective** and **Reset Subdivision** restore the default geometry without changing the subdivision count.
 
 ### Frame Masking
-- Masking **per Frame** yang menyatu dengan transform: `Mask Left/Top/Right/Bottom`, `Feather`, dan `Invert Mask`.
-- Dihitung langsung di shader warp, sehingga mask selalu mengikuti rotasi, flip, dan subdivision Frame.
-- **Alt + drag** pada handle tepi Frame mengatur mask seperti crop.
-- Preview area ter-mask ikut digelapkan di tab **Canvas Input**.
+- **Per-Frame** masking that stays attached to the transform: `Mask Left/Top/Right/Bottom`, `Feather`, and `Invert Mask`.
+- Computed directly in the warp shader, so the mask always follows Frame rotation, flip, and subdivision.
+- **Alt + drag** on a Frame edge handle adjusts the mask like a crop.
+- The masked area is also dimmed in the **Canvas Input** tab as a preview.
 
 ### Output Masking (MSK)
-- Sumber **Output Masking** yang hanya memotong **Canvas Output**; Canvas Input tidak terpengaruh.
-- Bentuk **Rectangle** dan **Circle**, dengan **Invert** dan **Feather** per mask.
-- Beberapa mask digabung dengan irisan (perkalian coverage).
-- Titik polygon bebas digeser, bahkan keluar dari kotak transform. Klik dua kali di dekat garis Rectangle menambah titik; klik kanan pada titik membuka **Delete Point** (minimum 3 titik).
-- Penomoran otomatis per bentuk: `Mask Rect 1`, `Mask Rect 2`, `Mask Circle 1`, dan seterusnya.
+- An **Output Masking** source that only cuts the **Canvas Output**; Canvas Input is unaffected.
+- **Rectangle** and **Circle** shapes, with **Invert** and **Feather** per mask.
+- Multiple masks are combined by intersection (coverage multiplication).
+- Polygon points can be moved freely, even outside the transform box. Double-click near a Rectangle edge to add a point; right-click a point to open **Delete Point** (minimum 3 points).
+- Automatic naming per shape: `Mask Rect 1`, `Mask Rect 2`, `Mask Circle 1`, and so on.
 
 ### TestCard (Test Pattern Generator)
-- Generator pola uji **per Frame**: checker, crosshair, lingkaran tengah, dan label (`NAMA`, `SIZE`, `X/Y`).
-- Warna tiap Frame deterministik dari `(seed, id Frame)`; tombol **Auto Color** memberi warna acak baru.
-- Pola mengikuti urutan layer Sources dan ikut ter-warp di Canvas Output/projector.
-- **Motion Test**: band gradient putih yang melintas diagonal, bisa untuk seluruh canvas atau per Frame.
+- **Per-Frame** test pattern generator: checkerboard, crosshair, center circle, and labels (`NAME`, `SIZE`, `X/Y`).
+- Each Frame's color is deterministic from `(seed, Frame id)`; the **Auto Color** button assigns a fresh random palette.
+- The pattern follows the Sources layer order and is warped in Canvas Output/projectors.
+- **Motion Test**: a white gradient band sweeping diagonally, either across the whole canvas or per Frame.
 
 ### Projector
-- **Start Output Projector** membuka projector fullscreen pada monitor yang dipilih per canvas.
-- **Start Window Projector** membuka projector dalam jendela.
-- Ganti monitor saat projector aktif akan menutup projector lama dan membuka yang baru.
-- Flag `window_projector_open` disimpan dan dipulihkan otomatis saat OBS startup.
-- Menu **Tools**:
-  - **Advanced Display** — membuka editor.
-  - **Start Advanced Display** — membuka semua projector fullscreen yang monitornya `>= 0`.
-  - **Stop Advanced Display** — menutup semua projector yang dilacak plugin.
+- **Start Output Projector** opens a fullscreen projector on the monitor selected for each canvas.
+- **Start Window Projector** opens a windowed projector.
+- Changing the monitor while a projector is active closes the old projector and opens the new one.
+- The `window_projector_open` flag is saved and automatically restored on OBS startup.
+- **Tools** menu:
+  - **Advanced Display** — opens the editor.
+  - **Start Advanced Display** — opens all fullscreen projectors whose monitor is `>= 0`.
+  - **Stop Advanced Display** — closes all projectors tracked by the plugin.
 
-### Undo / Redo Menyeluruh (v0.4.0)
-- Setiap perubahan state tercatat: transform input, crop, rotation, flip, opacity, frame masking, output transform, corner pin, subdivision, mesh point, output masking, TestCard, Canvas Feed, ukuran canvas, dan projector.
-- Edit beruntun pada kontrol yang sama (mengetik angka atau menggeser slider) digabung menjadi satu entri agar history tidak banjir.
-- Satu langkah undo hanya membatalkan satu perubahan — tidak lagi melompati satu snapshot.
-- Zoom/pan preview dipertahankan dan langsung disinkronkan setelah undo/redo.
+### Complete Undo / Redo (v0.4.0)
+- Every state change is recorded: input transform, crop, rotation, flip, opacity, frame masking, output transform, corner pin, subdivision, mesh points, output masking, TestCard, Canvas Feed, canvas size, and projector.
+- Consecutive edits of the same control (typing a value or dragging a slider) are merged into a single history entry so the history does not flood.
+- One undo step reverts exactly one change — it no longer skips a snapshot.
+- Preview zoom/pan is preserved and synchronized immediately after undo/redo.
 
 ### UI / UX
-- Editor Qt6 yang mengikuti tema OBS aktif.
-- Drag & drop daftar dihapus pada v0.4.0; pengurutan memakai tombol **Up/Down** dan menu **Order → Move Up/Move Down**.
-- Panel **Canvas Settings**, **Sources Settings**, **Export/Import Config**, dan **Save & Close**.
-- Shortcut lengkap untuk undo/redo, copy/paste, reset, fit, center, dan nudge.
+- A Qt6 editor that follows the active OBS theme.
+- List drag-and-drop was removed in v0.4.0; ordering uses the **Up/Down** buttons and the **Order → Move Up/Move Down** menu.
+- **Canvas Settings**, **Sources Settings**, **Export/Import Config**, and **Save & Close** panels.
+- Full shortcut set for undo/redo, copy/paste, reset, fit, center, and nudge.
 
 ---
 
-## Instalasi
+## Installation
 
-Unduh paket dari halaman [**Releases**](https://github.com/aeriacreative/obs-aeria-advanceddisplay/releases). Tutup OBS Studio sebelum memasang plugin.
+Download the packages from the [**Releases**](https://github.com/aeriacreative/obs-aeria-advanceddisplay/releases) page. Close OBS Studio before installing the plugin.
 
-### Opsi A — ProgramData ZIP (OBS 33+, direkomendasikan)
-Format modern ini membuat plugin tetap aman saat OBS diperbarui.
+### Option A — ProgramData ZIP (OBS 33+, recommended)
+This modern layout keeps the plugin safe across OBS updates.
 
-1. Unduh `aeria-advanceddisplay-v0.4.0-programdata-x64.zip`.
-2. Ekstrak folder `aeria-advanceddisplay` ke:
+1. Download `aeria-advanceddisplay-v0.4.0-programdata-x64.zip`.
+2. Extract the `aeria-advanceddisplay` folder into:
    ```text
    C:\ProgramData\obs-studio\plugins\
    ```
-   *(Tekan `Win + R`, tempel `%ProgramData%\obs-studio\plugins`, lalu Enter. Buat folder `plugins` bila belum ada.)*
-3. Struktur akhirnya:
+   *(Press `Win + R`, paste `%ProgramData%\obs-studio\plugins`, then press Enter. Create the `plugins` folder if it does not exist.)*
+3. The final structure:
    ```text
    C:\ProgramData\obs-studio\plugins\
    └─ aeria-advanceddisplay\
@@ -118,13 +118,13 @@ Format modern ini membuat plugin tetap aman saat OBS diperbarui.
          ├─ locale\en-US.ini
          └─ shaders\*.effect
    ```
-4. Jalankan OBS Studio.
+4. Launch OBS Studio.
 
-### Opsi B — Windows x64 ZIP (portable / OBS lama)
-Untuk instalasi portable atau OBS yang memakai layout lama.
+### Option B — Windows x64 ZIP (portable / older OBS)
+For portable installs or OBS versions that use the legacy layout.
 
-1. Unduh `aeria-advanceddisplay-v0.4.0-windows-x64.zip`.
-2. Ekstrak isinya langsung ke root OBS Studio (mis. `C:\Program Files\obs-studio\` atau folder portable):
+1. Download `aeria-advanceddisplay-v0.4.0-windows-x64.zip`.
+2. Extract the contents directly into your OBS Studio root folder (e.g. `C:\Program Files\obs-studio\` or a portable folder):
    ```text
    obs-studio\
    ├─ obs-plugins\64bit\aeria-advanceddisplay.dll
@@ -132,11 +132,11 @@ Untuk instalasi portable atau OBS yang memakai layout lama.
       ├─ locale\en-US.ini
       └─ shaders\*.effect
    ```
-3. Jalankan OBS Studio.
+3. Launch OBS Studio.
 
-### Verifikasi
-- Buka **Tools** dan pastikan ada menu **Advanced Display**, **Start Advanced Display**, dan **Stop Advanced Display**.
-- Log OBS akan menampilkan:
+### Verification
+- Open **Tools** and confirm that **Advanced Display**, **Start Advanced Display**, and **Stop Advanced Display** are present.
+- The OBS log should show:
   ```text
   Loading aeria-advanceddisplay v0.4.0 by Aeria Creative
   Plugin aeria-advanceddisplay loaded successfully.
@@ -144,87 +144,87 @@ Untuk instalasi portable atau OBS yang memakai layout lama.
 
 ---
 
-## Panduan Cepat
+## Quick Start
 
-1. Buka **Tools → Advanced Display**.
-2. Klik **+** pada **Virtual Canvas** untuk membuat canvas. Jika belum ada canvas, viewport menampilkan `No Virtual Canvas — Click '+' to create one`.
-3. Atur resolusi di panel **Canvas Settings**.
-4. Klik **+** pada **Canvas Sources**:
-   - tambahkan Program Out / Scene / Source sebagai input;
-   - tambahkan Frame sebagai zona potongan output;
-   - tambahkan Output Masking bila perlu.
-5. Di tab **Canvas Input**, atur posisi, ukuran, rotasi, crop, flip, dan masking sumber.
-6. Di tab **Canvas Output**:
-   - pilih **Edit Point** untuk menarik sudut/titik grid;
-   - pilih **Transform** untuk mengubah bounding box Frame;
-   - naikkan **Sub X / Sub Y** untuk mapping melengkung.
-7. Pilih monitor pada **Output Projector**, lalu klik **Start Output Projector** atau **Start Window Projector**.
-8. Klik **Save & Close**. Config tersimpan otomatis.
-9. Untuk show berikutnya, gunakan **Tools → Start Advanced Display**.
+1. Open **Tools → Advanced Display**.
+2. Click **+** on **Virtual Canvas** to create a canvas. If no canvas exists yet, the viewport shows `No Virtual Canvas — Click '+' to create one`.
+3. Set the resolution in the **Canvas Settings** panel.
+4. Click **+** on **Canvas Sources**:
+   - add Program Out / Scene / Source as an input;
+   - add a Frame as an output region;
+   - add Output Masking if needed.
+5. In the **Canvas Input** tab, adjust the source position, size, rotation, crop, flip, and masking.
+6. In the **Canvas Output** tab:
+   - choose **Edit Point** to drag corners/grid points;
+   - choose **Transform** to change the Frame bounding box;
+   - raise **Sub X / Sub Y** for curved mapping.
+7. Select a monitor under **Output Projector**, then click **Start Output Projector** or **Start Window Projector**.
+8. Click **Save & Close**. The config is saved automatically.
+9. For the next show, use **Tools → Start Advanced Display**.
 
-Perilaku tambahan:
-- **Cancel** mengembalikan model ke snapshot JSON saat editor dibuka.
-- **Save & Close**, `closeEvent`, `hideEvent`, cleanup scene collection, exit, dan unload melepaskan refcount preview editor.
-- Perubahan tema OBS memicu repolish widget dan refresh warna overlay viewport.
+Additional behavior:
+- **Cancel** restores the model from the JSON snapshot taken when the editor was opened.
+- **Save & Close**, `closeEvent`, `hideEvent`, scene-collection cleanup, exit, and unload release the editor preview refcount.
+- Changing the OBS theme repolishes the widgets and refreshes the viewport overlay colors.
 
 ---
 
-## Shortcut Editor
+## Editor Shortcuts
 
-| Shortcut | Fungsi |
+| Shortcut | Action |
 |---|---|
 | `Ctrl+Z` / `Ctrl+Y`, `Ctrl+Shift+Z` | Undo / Redo |
 | `Ctrl+C`, `Ctrl+V`, `Ctrl+D` | Copy, Paste, Duplicate source |
 | `Ctrl+R` | Reset transform |
 | `Ctrl+F` | Fit to screen |
 | `Ctrl+E` | Center in canvas |
-| `Delete` / `Backspace` | Hapus seleksi |
-| Arrow keys | Geser 1 px |
-| `Shift` + arrow | Geser 10 px |
-| `Space` + drag / tombol Hand | Pan canvas |
-| `Esc` | Batalkan drag / clear selection |
-| `Ctrl` saat drag | Nonaktifkan snapping sementara |
+| `Delete` / `Backspace` | Delete selection |
+| Arrow keys | Nudge 1 px |
+| `Shift` + arrow | Nudge 10 px |
+| `Space` + drag / Hand button | Pan canvas |
+| `Esc` | Cancel drag / clear selection |
+| `Ctrl` while dragging | Temporarily disable snapping |
 
 ---
 
-## Build dari Source
+## Building from Source
 
-### Prasyarat
+### Prerequisites
 - Windows 10/11 64-bit
-- Visual Studio 2022 dengan **Desktop development with C++** (MSVC v143)
+- Visual Studio 2022 with **Desktop development with C++** (MSVC v143)
 - CMake `3.28`–`3.30`
 - PowerShell 5.1+
-- OBS sources `31.1.1`, Prebuilt obs-deps `2025-07-11`, dan Qt6 `2025-07-11` (diunduh otomatis oleh CMake preset)
+- OBS sources `31.1.1`, Prebuilt obs-deps `2025-07-11`, and Qt6 `2025-07-11` (downloaded automatically by the CMake preset)
 
-### Langkah Build
+### Build Steps
 ```powershell
 git clone https://github.com/aeriacreative/obs-aeria-advanceddisplay.git
 cd obs-aeria-advanceddisplay
 powershell -NoProfile -ExecutionPolicy Bypass -File .\build_and_install.ps1
 ```
 
-Skrip akan:
-1. Menjalankan `cmake --preset windows-x64`.
-2. Build `RelWithDebInfo` dengan MSVC.
-3. Memasang plugin ke OBS portable yang terdeteksi (atau folder yang diberikan lewat `-ObsDir`).
-4. Membuat dua ZIP di `dist/`:
+The script will:
+1. Run `cmake --preset windows-x64`.
+2. Build `RelWithDebInfo` with MSVC.
+3. Install the plugin into the detected portable OBS folder (or the folder passed via `-ObsDir`).
+4. Create two ZIPs in `dist/`:
    - `aeria-advanceddisplay-v0.4.0-windows-x64.zip`
    - `aeria-advanceddisplay-v0.4.0-programdata-x64.zip`
 
-Parameter opsional:
+Optional parameters:
 ```powershell
 .\build_and_install.ps1 -ObsDir "D:\OBS-Studio" -Version "0.4.0"
 ```
 
-### Path Instalasi Manual
-Layout modern/OBS 33+:
+### Manual Install Paths
+Modern/OBS 33+ layout:
 ```text
 <obs-root>\plugins\aeria-advanceddisplay\aeria-advanceddisplay.dll
 <obs-root>\plugins\aeria-advanceddisplay\data\locale\
 <obs-root>\plugins\aeria-advanceddisplay\data\shaders\
 ```
 
-Layout legacy:
+Legacy layout:
 ```text
 <obs-root>\obs-plugins\64bit\aeria-advanceddisplay.dll
 <obs-root>\data\obs-plugins\aeria-advanceddisplay\
@@ -232,40 +232,40 @@ Layout legacy:
 
 ---
 
-## Struktur Proyek
+## Project Structure
 
 ```text
 aeria-advanceddisplay/
-├─ assets/                      # Gambar dokumentasi (hero)
-├─ cmake/                       # Skrip build plugin OBS
+├─ assets/                      # Documentation images (hero)
+├─ cmake/                       # OBS plugin build scripts
 ├─ data/
-│  ├─ locale/en-US.ini          # String menu/judul
+│  ├─ locale/en-US.ini          # Menu/title strings
 │  └─ shaders/
-│     ├─ homography_warp.effect # Warp 4 titik
-│     ├─ mesh_warp.effect       # Warp mesh subdivision
+│     ├─ homography_warp.effect # 4-corner warp
+│     ├─ mesh_warp.effect       # Subdivision mesh warp
 │     └─ output_mask.effect     # Output masking
 ├─ src/
 │  ├─ core/
-│  │  ├─ display-model.*        # Singleton model + undo/redo + signal
+│  │  ├─ display-model.*        # Singleton model + undo/redo + signals
 │  │  ├─ display-serializer.*   # JSON <-> structs
-│  │  └─ display-types.hpp      # Tipe data & transform
+│  │  └─ display-types.hpp      # Data types & transforms
 │  ├─ frontend/
 │  │  ├─ advanced-display-window.cpp
-│  │  ├─ interactive-viewport.* # obs_display + overlay GPU
+│  │  ├─ interactive-viewport.* # obs_display + GPU overlay
 │  │  ├─ canvas-list-widget.*
 │  │  ├─ sources-list-widget.*
 │  │  ├─ canvas-settings-panel.*
 │  │  ├─ sources-settings-panel.*
 │  │  └─ style-constants.hpp
 │  ├─ render/
-│  │  ├─ canvas-source-obs.*    # OBS source internal
-│  │  ├─ homography-solver.*    # Solver matriks homografi
-│  │  ├─ projector-manager.*    # Buka/tutup projector
-│  │  └─ video-feed-capture.*   # Refcount source preview
-│  ├─ plugin-main.*             # Entry point, menu Tools, config
-│  └─ plugin-macros.h           # Metadata & versi
+│  │  ├─ canvas-source-obs.*    # Internal OBS source
+│  │  ├─ homography-solver.*    # Homography matrix solver
+│  │  ├─ projector-manager.*    # Open/close projectors
+│  │  └─ video-feed-capture.*   # Preview source refcount
+│  ├─ plugin-main.*             # Entry point, Tools menu, config
+│  └─ plugin-macros.h           # Metadata & version
 ├─ build_and_install.ps1        # Build, install, packaging
-├─ buildspec.json               # Spesifikasi build OBS
+├─ buildspec.json               # OBS build specification
 ├─ CMakeLists.txt
 ├─ LICENSE                      # GNU General Public License v2.0
 └─ README.md
@@ -273,9 +273,9 @@ aeria-advanceddisplay/
 
 ---
 
-## Konfigurasi
+## Configuration
 
-Config disimpan lewat `obs_module_config_path("config.json")` dan ditulis dengan `obs_data_save_json_safe(..., "tmp", "bak")`. Ringkasan schema:
+Config is stored via `obs_module_config_path("config.json")` and written with `obs_data_save_json_safe(..., "tmp", "bak")`. Schema summary:
 
 ```jsonc
 {
@@ -285,7 +285,7 @@ Config disimpan lewat `obs_module_config_path("config.json")` dan ditulis dengan
   "canvases": [
     {
       "id": "canvas_1",
-      "name": "Canvas Utama",
+      "name": "Main Canvas",
       "width": 1920,
       "height": 1080,
       "projector_monitor": -1,
@@ -325,21 +325,21 @@ Config disimpan lewat `obs_module_config_path("config.json")` dan ditulis dengan
 }
 ```
 
-Catatan schema:
-- `testcard` hanya ditulis/dibaca untuk source bertipe `5`.
-- `output_mask` hanya dipakai source bertipe `6`.
-- `subdivision` adalah field legacy; render memakai `subdivision_x` dan `subdivision_y`.
-- `grid_points` berisi `(subdivision_x + 1) * (subdivision_y + 1)` titik.
-- Jika `canvases` kosong, serializer mengembalikan config default dengan `canvases` kosong pula.
+Schema notes:
+- `testcard` is only written/read for sources of type `5`.
+- `output_mask` is only used by sources of type `6`.
+- `subdivision` is a legacy field; rendering uses `subdivision_x` and `subdivision_y`.
+- `grid_points` contains `(subdivision_x + 1) * (subdivision_y + 1)` points.
+- If `canvases` is empty, the serializer returns a default config with an empty `canvases` array.
 
 ---
 
-## Arsitektur & Render Pipeline
+## Architecture & Render Pipeline
 
 ```text
 OBS frontend
    |
-   +-- plugin-main.cpp ---------------- lifecycle, menu Tools, config.json
+   +-- plugin-main.cpp ---------------- lifecycle, Tools menu, config.json
           |
           +-- DisplayModel (singleton) - source of truth + undo/redo + signals
           |       |
@@ -351,127 +351,127 @@ OBS frontend
           |       +-- HomographySolver / mesh shader / TestCard
           |       +-- cycle guards + showing/active refcount
           |
-          +-- ProjectorManager --------- buka projector dari source canvas
-          +-- VideoFeedCapture --------- refcount source untuk preview editor
+          +-- ProjectorManager --------- open projectors from the canvas source
+          +-- VideoFeedCapture --------- source refcount for the editor preview
 
 Qt editor (AdvancedDisplayWindow)
    |
    +-- CanvasListWidget / SourcesListWidget
    +-- CanvasSettingsPanel / SourcesSettingsPanel
-   +-- InteractiveViewport ------------ obs_display + GPU overlay, bukan CPU readback
+   +-- InteractiveViewport ------------ obs_display + GPU overlay, not CPU readback
 ```
 
 Render pipeline:
-1. `CanvasSourceVideoRender` mengambil snapshot canvas dan memasang guard siklus.
-2. `RenderCanvasWithTexRender` membuat render target offscreen.
-3. Zona input dirender ke tekstur komposit. Crop memakai tekstur crop sementara per kedalaman; rotasi/flip memakai matriks OBS.
-4. Zona Frame mengambil UV dari `input.x/y/width/height`. Bila Frame punya masking, shader warp menghitung alpha mask dari `mask_rect`, `mask_feather`, dan `mask_invert`:
+1. `CanvasSourceVideoRender` takes a canvas snapshot and installs the cycle guard.
+2. `RenderCanvasWithTexRender` creates an offscreen render target.
+3. The input zone is rendered into the composite texture. Crop uses a temporary crop texture per depth; rotation/flip uses OBS matrices.
+4. The Frame zone takes UV from `input.x/y/width/height`. When a Frame has masking, the warp shader computes the alpha mask from `mask_rect`, `mask_feather`, and `mask_invert`:
    - subdivision `1x1` → inverse homography + `homography_warp.effect`;
    - subdivision `>1` → grid mesh + `mesh_warp.effect`;
-   - tanpa Frame → komposit langsung digambar penuh.
-5. **Output Masking** merender hasil komposit zona Frame ke texrender sementara, membangun coverage mask, lalu `output_mask.effect` mengalikan `image` dengan `mask.r`. Hanya jalur **Canvas Output** yang memakai mask ini.
-6. `InteractiveViewport` menampilkan tab Input/Output beserta overlay border, selection box, handle, pin, grid, snap guide, marquee, dan label lewat `obs_display` pada graphics thread.
+   - no Frame → composite is drawn full-size.
+5. **Output Masking** renders the Frame-zone composite into a temporary texrender, builds the coverage mask, then `output_mask.effect` multiplies `image` by `mask.r`. Only the **Canvas Output** path applies this mask.
+6. `InteractiveViewport` displays the Input/Output tabs along with borders, selection boxes, handles, pins, grids, snap guides, marquee, and labels via `obs_display` on the graphics thread.
 
-Pengaman recursive render:
+Recursive render safeguards:
 - `kMaxRenderDepth = 8`
-- thread-local set untuk canvas ID, OBS source, texrender, dan context
-- `DoesObsSourceContainBlockedCanvas` melakukan traversal untuk mendeteksi siklus
-- peringatan siklus hanya dicatat sekali per pasangan owner/target
+- thread-local sets for canvas IDs, OBS sources, texrenders, and contexts
+- `DoesObsSourceContainBlockedCanvas` traverses the graph to detect cycles
+- cycle warnings are logged once per owner/target pair
 
 ---
 
-## Riwayat Perubahan
+## Changelog
 
-### v0.4.0 — Undo/redo menyeluruh & drag daftar dihapus
-- **Drag & drop daftar dihapus**: Virtual Canvas, zona Frame/MSK, dan zona input Canvas Sources kembali menjadi daftar biasa. Pengurutan lewat tombol **Up/Down** dan menu **Order → Move Up/Move Down**.
-- **Undo/redo diperbaiki**: langkah undo tidak lagi melompati satu snapshot, sehingga satu undo hanya membatalkan satu perubahan.
-- **Transform input tercatat**: posisi, ukuran, crop, rotation, flip, opacity, dan masking Frame lewat spinbox/tombol kini masuk undo.
-- **Output tercatat**: corner pin, posisi/ukuran/scale/rotation, flip output, dan Reset Perspective.
-- **Subdivision & mesh tercatat**: perubahan Sub X/Y, Reset Subdivision, serta geser titik mesh/corner di viewport.
-- **Masking tercatat**: shape/feather/invert, masking Frame, geser titik mask, tambah titik, hapus titik, dan Reset Mask.
-- **TestCard & Canvas Feed tercatat**.
-- **Preview tidak melompat setelah undo**: zoom/pan dipertahankan dan langsung disinkronkan.
+### v0.4.0 — Complete undo/redo & list drag-and-drop removed
+- **List drag-and-drop removed**: Virtual Canvas, the Frame/MSK zone, and the Canvas Sources input zone are plain lists again. Ordering uses the **Up/Down** buttons and **Order → Move Up/Move Down**.
+- **Undo/redo fixed**: an undo step no longer skips a snapshot, so one undo reverts exactly one change.
+- **Input transforms recorded**: position, size, crop, rotation, flip, opacity, and Frame masking via spinboxes/buttons.
+- **Output recorded**: corner pin, position/size/scale/rotation, output flip, and Reset Perspective.
+- **Subdivision & mesh recorded**: Sub X/Y changes, Reset Subdivision, and mesh/corner point drags in the viewport.
+- **Masking recorded**: shape/feather/invert, Frame masking, mask point drag, add point, delete point, and Reset Mask.
+- **TestCard & Canvas Feed recorded**.
+- **Preview no longer jumps after undo**: zoom/pan is preserved and synchronized immediately.
 
 <details>
-<summary><strong>Riwayat versi sebelumnya (v0.2.9 – v0.3.9)</strong></summary>
+<summary><strong>Previous versions (v0.2.9 – v0.3.9)</strong></summary>
 
-### v0.3.9 — Drag & drop daftar selalu bisa diulang
-- Drag dimulai manual dari `mouseMoveEvent`, tidak bergantung pada state internal `QAbstractItemView`.
-- Identitas baris disimpan saat drag dimulai.
-- Daftar tidak dibangun ulang selama drag berjalan; state view dibersihkan setelah drop.
+### v0.3.9 — Repeatable list drag-and-drop
+- Drag starts manually from `mouseMoveEvent`, no longer depending on `QAbstractItemView` internal state.
+- Row identity is captured when the drag starts.
+- The list is not rebuilt during a drag; view state is cleaned up after the drop.
 
-### v0.3.8 — Perbaikan drag & drop dan titik mask
-- Drag & drop tidak lagi menghilangkan item.
-- Titik mask bebas keluar dari kotak transform, termasuk titik tambahan Rectangle.
+### v0.3.8 — Drag-and-drop and mask point fixes
+- Drag-and-drop no longer removes items.
+- Mask points can leave the transform box, including added Rectangle points.
 
-### v0.3.7 — Penomoran MSK, edit titik, dan drag & drop
-- Label menjadi **Output Masking**; bentuk hanya **Rectangle** dan **Circle**.
-- Penomoran mask berurutan per bentuk (`Mask Rect 1`, `Mask Circle 1`, dst.).
-- MSK selalu bisa dipilih; titik polygon bebas; hapus titik lewat klik kanan (minimum 3 titik).
-- Drag & drop daftar ditambahkan; subdivision memakai homografi yang sama dengan render 1x1.
+### v0.3.7 — MSK naming, point editing, and drag-and-drop
+- Label renamed to **Output Masking**; shapes limited to **Rectangle** and **Circle**.
+- Sequential mask naming per shape (`Mask Rect 1`, `Mask Circle 1`, etc.).
+- MSK is always selectable; polygon points are free; right-click point deletion (minimum 3 points).
+- Drag-and-drop added; subdivision uses the same homography as the 1x1 render.
 
-### v0.3.6 — Penyempurnaan MSK
-- MSK pindah ke zona atas bersama Frame.
-- Panel lebih ringkas; titik Freeform bisa ditambah dengan klik dua kali.
+### v0.3.6 — MSK refinements
+- MSK moved to the upper zone alongside Frames.
+- Leaner panel; Freeform points can be added by double-clicking.
 
 ### v0.3.5 — Output Masking (MSK)
-- Masking output-only dengan bentuk Rectangle/Circle/Freeform (Freeform dihapus di v0.3.7).
-- Invert, feather, irisan antar-mask, undo per langkah, dan serialisasi `output_mask`.
+- Output-only masking with Rectangle/Circle/Freeform shapes (Freeform removed in v0.3.7).
+- Invert, feather, inter-mask intersection, per-step undo, and `output_mask` serialization.
 
-### v0.3.4 — Penyempurnaan Frame Masking
-- Undo/redo masking dengan burst ±600 ms.
-- Preview masking di Canvas Input dan slider Feather.
+### v0.3.4 — Frame Masking refinements
+- Masking undo/redo with a ±600 ms burst window.
+- Masking preview in Canvas Input and a Feather slider.
 
 ### v0.3.3 — Frame Masking
-- Field `Mask Left/Top/Right/Bottom`, `Feather`, dan `Invert Mask` per Frame.
-- Mask dihitung langsung di shader warp; interaksi **Alt + drag**.
+- `Mask Left/Top/Right/Bottom`, `Feather`, and `Invert Mask` fields per Frame.
+- Mask computed directly in the warp shader; **Alt + drag** interaction.
 
-### v0.3.2 — Perbaikan Canvas Output
-- Feed `Canvas Output` tidak lagi blank; composite output dirender langsung ke tekstur plugin.
-- Crop/rotation/flip konsisten untuk kedua feed; proteksi rekursi tetap berlaku.
+### v0.3.2 — Canvas Output fix
+- The `Canvas Output` feed is no longer blank; the output composite is rendered directly into a plugin texture.
+- Crop/rotation/flip are consistent across both feeds; recursion protection remains.
 
 ### v0.3.1 — TestCard
-- TestCard menjadi generator pola uji per Frame (checker, crosshair, lingkaran, label).
-- Auto Color, 2nd Color, ukuran checker, Motion Test gradient sweep.
-- Virtual Canvas sebagai sumber dengan pilihan Canvas Feed Input/Output.
-- UI full Bahasa Inggris.
+- TestCard becomes a per-Frame test pattern generator (checkerboard, crosshair, circle, label).
+- Auto Color, 2nd Color, checker size, and Motion Test gradient sweep.
+- Virtual Canvas as a source with Input/Output Canvas Feed options.
+- Full English UI.
 
-### v0.3.0 — Perbaikan T3–T9
-- Z-order konsisten, grid dinormalkan, window projector di-restore saat startup.
-- Lokalisasi label utama, recursive mutex + getter terkunci.
-- Tombol Cancel benar-benar membatalkan perubahan; build script portabel.
-- Frame terkunci saat Edit Point; tombol **Reset Subdivision**.
+### v0.3.0 — T3–T9 fixes
+- Consistent z-order, normalized grid, window projector restored on startup.
+- Main label localization, recursive mutex + locked getters.
+- Cancel truly reverts changes; portable build script.
+- Frame locked during Edit Point; **Reset Subdivision** button.
 
 ### v0.2.9
-- Config tanpa canvas aman (tidak mengakses `canvases[0]`).
-- `ProjectorManager` menutup projector yang dilacak saat Stop.
-- Crop Program Out/Scene/OBS Source tampil benar di Canvas Input.
+- Safe config with no canvas (no `canvases[0]` access).
+- `ProjectorManager` closes tracked projectors on Stop.
+- Program Out/Scene/OBS Source crop renders correctly in Canvas Input.
 
 </details>
 
 ---
 
-## Keterbatasan
+## Limitations
 
-- Stop projector hanya menutup jendela projector yang dibuka/dilacak plugin; projector yang dibuka manual langsung dari OBS tidak diklaim.
-- TestCard menggambar pola di rect input tiap Frame; Frame yang rect input-nya overlap akan saling menimpa pola.
-- Lokalisasi mencakup label menu/tombol/panel utama; sebagian label panel lain masih hard-coded.
-- Model memakai recursive mutex dan getter pencarian yang terkunci; getter yang mengembalikan pointer mentah masih menyisakan pemakaian tanpa lock setelah pemanggilan.
-- Build resmi saat ini ditargetkan untuk Windows x64.
-
----
-
-## Lisensi
-
-Proyek ini dilisensikan di bawah **GNU General Public License v2.0 (GPL-2.0)** — lihat file [LICENSE](LICENSE) untuk teks lengkap.
-
-Lisensi ini kompatibel dengan ketentuan lisensi Open Broadcaster Software (OBS Studio).
+- Stop Projector only closes projectors opened/tracked by the plugin; projectors opened manually from OBS are not claimed.
+- TestCard draws the pattern inside each Frame's input rect; Frames with overlapping input rects will overwrite each other's patterns.
+- Localization covers main menu/button/panel labels; some panel labels are still hard-coded.
+- The model uses a recursive mutex and locked lookup getters; getters returning raw pointers still leave some post-call usage unlocked.
+- The official build currently targets Windows x64.
 
 ---
 
-## Dukungan & Komunitas
+## License
 
-Jika **Aeria Advanced Display** membantu alur produksi Anda, dukungan untuk pengembangan berkelanjutan sangat dihargai:
+This project is licensed under the **GNU General Public License v2.0 (GPL-2.0)** — see the [LICENSE](LICENSE) file for the full text.
+
+This license is compatible with the Open Broadcaster Software (OBS Studio) licensing terms.
+
+---
+
+## Support & Community
+
+If **Aeria Advanced Display** helps your production workflow, support for ongoing development is greatly appreciated:
 
 <div align="center">
   <a href="https://buymeacoffee.com/aeriacreative" target="_blank">
